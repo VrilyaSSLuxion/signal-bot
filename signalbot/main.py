@@ -938,7 +938,7 @@ class Bot:
                 arm, sl, tp = self._levels(d, price, a)
         elif late > 60 * self.switches["nachholen"]:
             way = f"Signal zu alt (bis {late / 60:.0f} min)"
-        goals = self._targets(d, arm, sl, tp)
+        goals = self._targets(d, arm, sl, tp, price, q[1] - q[0])
         if late and way in ("", "limit") and (hit := mt.touched(d.symbol, late, d.direction, sl, goals[-1])):
             way = f"{hit} war schon erreicht"
         append_jsonl(SIGNALS_LOG, {"abstimmung": vars(d), "ts": now, "mt5_ts": mt.server_time(d.symbol),
@@ -967,13 +967,15 @@ class Bot:
                 entry |= {"status": "ausgelassen", "ende": now}
         return entry
 
-    def _targets(self, d: Decision, arm: str, sl: float, tp: float) -> list[float]:
+    def _targets(self, d: Decision, arm: str, sl: float, tp: float, price: float, spread: float) -> list[float]:
         """Alle Take-Profits, auf die die Position verteilt wird. Nur wenn SL und TP genau vom Stream kommen."""
         if arm == "stream" and self.switches["tp_teile"] != "tp1":
             lead = next((s for s, a, b in d.pairs if (a, b) == (sl, tp)), "")
             goals = d.targets.get(lead, [])[:3]
             if len(goals) > 1 and goals[0] == tp:
-                return goals
+                # ein Ziel, das nicht einmal den Spread weit weg ist, ist schon so gut wie erreicht: sein Anteil geht an die anderen
+                far = [g for g in goals if (g - price if d.direction == "long" else price - g) > spread]
+                return far or goals[-1:]
         return [tp]
 
     def _place(self, d: Decision, sl: float, goals: list[float], lot: float | None, risk: float, distance: float, order) -> dict:
@@ -1161,7 +1163,8 @@ class Bot:
                 continue
             pnl, last = sum(x["pnl"] for x in ends), max(ends, key=lambda x: x["ts"])
             r = pnl / t["risk_money"] if t["risk_money"] else 0.0
-            why = f"TP{hits}, Rest {last['grund']}" if 0 < hits < len(ends) else last["grund"]
+            rest = next((x["grund"] for x in ends if x["grund"] != "TP"), "TP")  # der Rest kann auch vor dem TP1 am SL gewesen sein
+            why = f"TP{hits}, Rest {rest}" if 0 < hits < len(ends) else last["grund"]
             for e in mine:
                 e |= {"status": why, "ende": last["ts"], "ende_preis": last["preis"], "geld": round(pnl, 2), "R": round(r, 2)}
             self.trades["closed"].append({**t, "pnl": pnl, "R": round(r, 3), "closed_ts": time.time()})

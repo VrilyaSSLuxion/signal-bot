@@ -10,6 +10,7 @@
 - 480p von selbst, wenn es für die Texterkennung reicht
 - Schwache Streams werden nur noch auf Wunsch stummgeschaltet, Martingale bis 20 Stufen
 - Pulsierender Punkt, unterstrichene Überschriften, Märkte nach Alphabet, Streams mit einem Klick an und aus
+- Nachgebessert: „TP1, Rest SL“ wird richtig angezeigt, ein Ziel direkt am Einstieg wird übersprungen
 
 ## V2 (27.12.2026)
 - Festes Risiko in USD je Trade, die Lot rechnet der Bot aus

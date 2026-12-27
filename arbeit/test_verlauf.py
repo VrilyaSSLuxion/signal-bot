@@ -30,7 +30,7 @@ mt.place_market=place2; V=lambda st,d,sl,tp:Vote(st,st,'M5','BTCUSD',d,time.time
 b._on_signal(V('A','long',99.,102.)); b._on_signal(V('B','short',101.,98.)); b._on_signal(V('A','long',99.,102.))
 print('einzeln:',[(a[1],a[2],a[3],a[5],a[7],a[8]) for a in sent]); assert [a[5] for a in sent]==[25112603,25112605]
 assert b.trades['verlauf'][-1]['hinweis']=='schon ein Trade offen'
-b.switches['mehrfach']=True; b._on_signal(V('A','short',101.,98.)); assert len(sent)==3 and sent[-1][5]==25112603; b.switches['mehrfach']=False; print('mehrfach ok'); b._on_signal(V('C','long',99.95,102.)); print(b.trades['verlauf'][-1]['hinweis']); assert 'Spread' in b.trades['verlauf'][-1]['hinweis']
+b.switches['martingale']['an']=False; b.switches['mehrfach']=True; b._on_signal(V('A','short',101.,98.)); assert len(sent)==3 and sent[-1][5]==25112603; b.switches['mehrfach']=False; print('mehrfach ok'); b._on_signal(V('C','long',99.95,102.)); print(b.trades['verlauf'][-1]['hinweis']); assert 'Spread' in b.trades['verlauf'][-1]['hinweis']
 b.switches['max_trades']=2; b.trades['open']=[]; b.switches['max_trades']=1; pos.append(type('P',(),{'ticket':1,'magic':25112603,'symbol':'BTCUSD'})()); b._on_signal(V('C','long',99.,102.)); assert 'Höchstzahl' in b.trades['verlauf'][-1]['hinweis']
 # --- Mindestzahl gilt wörtlich, auch wenn viele Streams lesbar sind; Gegenstimmen blockieren
 def vote(k,sides,watch=10):
