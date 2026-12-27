@@ -1,5 +1,9 @@
 # Versionen
 
+## V3.1 (28.12.2026)
+- „TP1, Rest SL“ wird richtig angezeigt, auch wenn der Rest vor TP1 am SL war
+- Ein Ziel, das beim Einstieg schon so gut wie erreicht ist, wird übersprungen, seine Lot geht an die anderen Ziele
+
 ## V3 (27.12.2026)
 - Mehrere Ziele (TP1, TP2, TP3): Die Position wird aufgeteilt, der Verlust beim SL bleibt zusammen der eingestellte Betrag
 - Signale gelten, solange SL und letztes Ziel nicht erreicht sind: besserer Kurs = sofort, schlechterer Kurs = Limit-Order
@@ -10,7 +14,6 @@
 - 480p von selbst, wenn es für die Texterkennung reicht
 - Schwache Streams werden nur noch auf Wunsch stummgeschaltet, Martingale bis 20 Stufen
 - Pulsierender Punkt, unterstrichene Überschriften, Märkte nach Alphabet, Streams mit einem Klick an und aus
-- Nachgebessert: „TP1, Rest SL“ wird richtig angezeigt, ein Ziel direkt am Einstieg wird übersprungen
 
 ## V2 (27.12.2026)
 - Festes Risiko in USD je Trade, die Lot rechnet der Bot aus

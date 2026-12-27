@@ -1,4 +1,4 @@
-# Signal-Bot V3: Bedienung
+# Signal-Bot V3.1: Bedienung
 
 Der Bot öffnet mehrere YouTube-Signal-Streams, liest die Signale aus den Charts, stimmt sie ab und
 verfolgt sie auf Papier. Orders gibt er nur, wenn du es einschaltest, und nur auf einem Demo-Konto.
