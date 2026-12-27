@@ -1,0 +1,404 @@
+"""Signale aus Chart-Streams lesen.
+
+Drei Arten werden erkannt (in streams.yaml mit "art" auf eine festlegbar):
+1. Level-Kästchen (Entry / SL / TP): Die Richtung folgt aus der Lage. SL über Entry = short, darunter = long.
+2. Buy-/Sell-Schilder im Chart: Das am weitesten rechts stehende ist das neueste.
+3. Farbige Pfeil-Kästchen ohne Text (Lux Algo): grün = long, rot = short, rechts = neu.
+
+Steht das erwartete Symbol nicht im Chart (z. B. Werbung, Pausenbild), gibt es kein Ergebnis.
+"""
+from __future__ import annotations
+
+import logging
+import re
+from dataclasses import dataclass
+
+import cv2
+import numpy as np
+
+from .parser import NUM, to_float
+
+
+@dataclass
+class ChartSignal:
+    symbol: str
+    direction: str            # long | short
+    kind: str                 # "level" | "schild"
+    entry: float | None = None
+    sl: float | None = None
+    tp: float | None = None
+    position: float = 1.0     # wo im Chart das Schild steht (0 = links/alt, 1 = rechts/neu)
+    timeframe: str | None = None  # aus der Kopfzeile, falls lesbar
+
+
+SEP = r"\s*[:;.=(]?\s*\$?\s*"
+ENTRY_RE = re.compile(r"(?:\b[EM]?NTRY" + SEP + r"|\b(?:ABOVE|BELOW)\s*)" + NUM)
+SL_RE = re.compile(r"\b(?:SL|STOP\s*LOSS|STOP)(?:\s*AT\s*|" + SEP + ")" + NUM)
+TP_RE = re.compile(r"\b(?:TP?|TAKE\s*PROFIT)\s*1\s*(?:[:;.=($]|AT|\s?★|\s(?=[\d.,]{4}))\s*\$?\s*" + NUM)
+# Vorwort ("Smart", "Strong") darf verlesen sein; "SAL"/"SALL" sind typische Lesefehler für "SELL"
+LABEL_RE = re.compile(r"^\W*(?:[A-Z]{2,10}\s*)?(BUY|SELL|SALL?|SEL|LONG|SHORT)\W*$")
+FRAGMENT_RE = re.compile(r"BUY|SEL|SAL|LONG|SHORT")
+
+
+_engine = None
+
+
+def ocr_boxes(img: np.ndarray) -> list[tuple[str, float, float, float]]:
+    """[(TEXT, Konfidenz, x-Mitte, y-Mitte)] mit Koordinaten als Anteil 0..1."""
+    global _engine
+    if _engine is None:
+        from rapidocr import RapidOCR
+        # gemessen: 4 Kerne sind schneller als alle 16, und der PC bleibt frei. Gedrehten Text gibt es nicht.
+        _engine = RapidOCR(params={"Global.use_cls": False, "EngineConfig.onnxruntime.intra_op_num_threads": 4})
+        logging.getLogger("RapidOCR").setLevel(logging.ERROR)
+    res = _engine(img)
+    if res.txts is None:
+        return []
+    h, w = img.shape[:2]
+    out = []
+    for box, text, conf in zip(res.boxes, res.txts, res.scores):
+        cx, cy = np.asarray(box).mean(axis=0)
+        out.append((str(text).upper(), float(conf), float(cx) / w, float(cy) / h))
+    return out
+
+
+def shows_symbol(boxes, aliases: list[str]) -> bool:
+    header = " ".join(t for t, conf, _, y in boxes if conf >= 0.6 and y < 0.2)
+    return any(re.search(r"(?<![A-Z0-9])" + re.escape(a.upper()), header) for a in aliases)
+
+
+TF_NAMES = {"1": "M1", "3": "M3", "5": "M5", "15": "M15", "30": "M30", "45": "M45", "60": "H1", "120": "H2",
+            "240": "H4", "1M": "M1", "3M": "M3", "5M": "M5", "15M": "M15", "30M": "M30", "1H": "H1", "2H": "H2",
+            "4H": "H4", "12H": "H12", "D": "D1", "1D": "D1", "W": "W1", "1W": "W1"}
+TF_AFTER_SYMBOL = re.compile(r"(?:DOLLAR|TETHERUS|USDT?|CONTRACT|OUNCE|\.P)\W{1,4}(\d{1,3}[HMDW]?|[DW])(?![.,]\d)(?=\W|$)")
+TF_BEFORE_STYLE = re.compile(r"(?:^|\W)(\d{1,3}[HMDW])\W{1,4}HEIKIN")
+
+
+def read_timeframe(boxes) -> str | None:
+    """Zeitebene aus der Kopfzeile, z. B. "Bitcoin / U.S. Dollar · 15 · CRYPTO" oder "5m - Heikin Ashi"."""
+    for t, conf, _, y in boxes:
+        if conf >= 0.6 and y < 0.2 and (m := TF_BEFORE_STYLE.search(t) or TF_AFTER_SYMBOL.search(t)):
+            if m.group(1) in TF_NAMES:
+                return TF_NAMES[m.group(1)]
+    return None
+
+
+def symbol_by_price(boxes, prices: dict[str, float], aliases: dict[str, list[str]],
+                    expected: str | None = None) -> str | None:
+    """Welcher Markt ist das wirklich? 3 Zahlen nahe am echten MT5-Kurs, oder Name in der Kopfzeile und 1 Zahl."""
+    hits = dict.fromkeys(prices, 0)
+    for t, conf, *_ in boxes:
+        if conf < 0.6 or not (m := re.search(NUM, t)):
+            continue
+        value = to_float(m.group(1))
+        for s, p in prices.items():
+            hits[s] += bool(value and abs(value - p) / p < 0.08)
+    named = [s for s in hits if hits[s] and shows_symbol(boxes, aliases[s])]
+    if expected in named:
+        return expected
+    if named:
+        return max(named, key=hits.get)
+    if expected:  # ohne Namen nur der erwartete Markt: Skalen von Indikatoren sehen sonst wie Kurse aus
+        return expected if hits.get(expected, 0) >= 3 else None
+    best = max(hits, key=hits.get, default=None)
+    return best if best and hits[best] >= 3 else None
+
+
+def table_position(boxes) -> str | None:
+    """Richtung aus der Tabellenzeile "Current Position: Long/Short/Buy/Sell"."""
+    row = next(((x, y) for t, conf, x, y in boxes if conf >= 0.6 and re.search(r"CURRENT\s*POSITION", t)), None)
+    if not row:
+        return None
+    words = {m.group(1) for t, conf, x, y in boxes if conf >= 0.6 and abs(y - row[1]) < 0.012 and x >= row[0]
+             and (m := re.search(r"(LONG|SHORT|BUY|SELL)\W*$", t))}
+    return None if len(words) != 1 else "long" if words <= {"LONG", "BUY"} else "short"
+
+
+def condition_sign(boxes) -> tuple[float, str] | None:
+    """Neuestes Schild "Bullish/Bearish Condition". None, wenn das am weitesten rechts nicht sicher lesbar ist."""
+    signs = [(x, conf, re.search(r"(BULL|BEAR)ISH", t)) for t, conf, x, _ in boxes if "CONDITION" in t]
+    if not signs:
+        return None
+    x, conf, m = max(signs, key=lambda s: s[0])
+    return (x, "long" if m.group(1) == "BULL" else "short") if m and conf >= 0.6 else None
+
+
+def open_position(boxes, name: str, price: float | None) -> tuple[str, float] | None:
+    """(Richtung, Einstieg) der offenen Position aus der Tabelle eines Streamers oder Trading-Bots, z. B.
+    "BTC SHORT $1,795 $49,229.9" oder die Orderzeile im MetaTrader. Der Einstieg muss zum Kurs passen."""
+    found = {}
+    for t, conf, x, y in boxes:
+        if conf < 0.6 or not price or not re.search(rf"(?<![A-Z]){name}(?:USDT?)?(?![A-Z])", t):
+            continue
+        row = [(a, u) for u, c, a, b in boxes if c >= 0.6 and abs(b - y) < 0.012 and abs(a - x) < 0.6]
+        text = " ".join(u for _, u in sorted(row))
+        side = {"long" if s in ("LONG", "BUY") else "short" for s in re.findall(r"\b(LONG|SHORT|BUY|SELL)\b", text)}
+        values = [v for v in map(to_float, re.findall(NUM, text)) if v and abs(v - price) / price < 0.08]
+        if len(side) == 1 and values:  # ganz links steht der Einstieg
+            found[side.pop()] = values[0]
+    return next(iter(found.items())) if len(found) == 1 else None  # Long und Short zugleich: keine klare Richtung
+
+
+SIDE_RE = re.compile(r"\W*(LONG|SHORT|SHRT|BUY|SELL)\b(?!\s*(?:STOP|LIMIT))")
+
+
+def listed_position(boxes, name: str, price: float | None) -> tuple[str, float | None, float | None, float | None] | None:
+    """(Richtung, Einstieg, SL, TP) aus der Trade-Liste eines Trading-Bots, z. B. "ETH SHORT 1,559.1 ... 1,822.7 1,328.2".
+    Manche Bots nennen nur Markt und Richtung ("BTC SHORT 3x"), dann bleiben die Werte leer."""
+    boxes = [b for b in boxes if b[1] >= 0.6]
+    heads = {k: next(((x, y) for t, _, x, y in boxes if t.strip() == k), None) for k in ("ENTRY", "STOP", "TARGET")}
+    found = set()
+    for t, _, x, y in boxes:
+        if not (m := re.match(rf"\W*(?:{name})(?:/?USDT?)?(?![A-Z])", t)):
+            continue
+        side = SIDE_RE.match(t[m.end():])
+        if not side:  # das nächste Schild rechts daneben in derselben Zeile
+            right = sorted((a, s) for u, _, a, b in boxes if abs(b - y) < 0.025 and 0 < a - x < 0.3 and (s := SIDE_RE.match(u)))
+            side = right[0][1] if right else None
+        if not side:
+            continue
+        values = []
+        for h in heads.values():
+            hit = [v for u, _, a, b in boxes if h and b > h[1] and abs(b - y) < 0.025 and abs(a - h[0]) < 0.04
+                   and re.fullmatch(NUM, u) and (v := to_float(u))]
+            values.append(hit[0] if len(hit) == 1 else None)
+        entry, sl, tp = values
+        if entry and price and abs(entry - price) / price > 0.15:
+            return None  # Lesefehler oder anderer Markt
+        up = side.group(1) in ("LONG", "BUY")
+        if entry:  # SL und TP müssen auf der richtigen Seite liegen
+            sl = sl if sl and (sl < entry) == up and abs(sl - entry) / entry < 0.3 else None
+            tp = tp if tp and (tp > entry) == up and abs(tp - entry) / entry < 0.3 else None
+        found.add(("long" if up else "short", entry, sl, tp))
+    if len({f[0] for f in found}) != 1:  # nichts offen, oder Long und Short zugleich
+        return None
+    return found.pop() if len(found) == 1 else (found.pop()[0], None, None, None)
+
+
+def terminal_levels(boxes, name: str, side: str, entry: float) -> tuple[float | None, float | None]:
+    """SL und TP aus den Spalten "S / L" und "T / P" im MetaTrader-Fenster. Bei mehreren Trades nur, wenn sie gleich sind."""
+    heads = {k: next(((x, y) for t, c, x, y in boxes if c >= 0.6 and re.fullmatch(rx, t)), None)
+             for k, rx in (("sl", r"S\s*/\s*L"), ("tp", r"T\s*/\s*P"))}
+    found = {"sl": set(), "tp": set()}
+    rows = [y for t, c, x, y in boxes if c >= 0.6 and re.search(rf"(?<![A-Z]){name}(?:USDT?)?(?![A-Z])", t)]
+    for key, head in heads.items():
+        if not head:
+            continue
+        for t, c, x, y in boxes:
+            v = to_float(t) if c >= 0.6 and re.fullmatch(NUM, t) else None
+            if v and y > head[1] and abs(x - head[0]) < 0.035 and any(abs(y - r) < 0.012 for r in rows):
+                right_side = (v > entry) == ((side == "long") == (key == "tp"))
+                if right_side and abs(v - entry) / entry < 0.15:
+                    found[key].add(v)
+    return tuple(found[k].pop() if len(found[k]) == 1 else None for k in ("sl", "tp"))
+
+
+def box_levels(img: np.ndarray, boxes, side: str, entry: float, price: float) -> tuple[float | None, float | None]:
+    """SL und TP der eingezeichneten Long-/Short-Box: farbige Zahlen an der Preisskala, rot = SL, grün = TP.
+
+    Auch der laufende Kurs steht dort farbig. Deshalb zählen nur Werte auf der richtigen Seite, die nicht der Kurs sind."""
+    h, w = img.shape[:2]
+    sl, tp = set(), set()
+    for t, conf, x, y in boxes:
+        v = to_float(t) if conf >= 0.6 and re.fullmatch(NUM, t) else None
+        if not v or abs(v - entry) / entry > 0.15 or abs(v - price) / price < 0.001:
+            continue
+        cx, cy = int(x * w), int(y * h)
+        patch = cv2.cvtColor(img[max(0, cy - 6):cy + 7, max(0, cx - 28):cx + 29], cv2.COLOR_BGR2HSV).reshape(-1, 3)
+        hue, sat, val = np.median(patch, axis=0)
+        if sat < 75 or val < 90:
+            continue
+        above = v > entry
+        if (hue < 8 or hue > 172) and above == (side == "short"):
+            sl.add(v)
+        elif 45 < hue < 90 and above == (side == "long"):
+            tp.add(v)
+    return tuple(s.pop() if len(s) == 1 else None for s in (sl, tp))
+
+
+def sharpness(img: np.ndarray) -> float:
+    """Wie fein ist das Bild an den Kanten? Gemessen: 720p ab 0,13, von YouTube verkleinert 0,03 bis 0,10."""
+    g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    h, w = g.shape
+    small = cv2.resize(g, (int(w * 0.65), int(h * 0.65)), interpolation=cv2.INTER_AREA)
+    lost = np.abs(g - cv2.resize(small, (w, h), interpolation=cv2.INTER_CUBIC))
+    edges = np.abs(cv2.Laplacian(cv2.GaussianBlur(g, (0, 0), 2), cv2.CV_32F))
+    edges = edges > np.percentile(edges, 95)
+    if not edges.any():
+        return 0.0
+    return float(lost[edges].mean() / (np.abs(g - cv2.GaussianBlur(g, (0, 0), 4))[edges].mean() + 1e-3))
+
+
+def find_arrows(img: np.ndarray) -> list[tuple[float, str]]:
+    """Gefüllte rote/grüne Kästchen: [(x-Position 0..1, long|short)]. Kerzen sind dafür zu schmal."""
+    hsv, w = cv2.cvtColor(img, cv2.COLOR_BGR2HSV), img.shape[1]
+    red = cv2.inRange(hsv, (0, 215, 140), (6, 255, 255)) | cv2.inRange(hsv, (174, 215, 140), (180, 255, 255))
+    green = cv2.inRange(hsv, (60, 110, 90), (85, 255, 200))
+    out = []
+    for mask, direction in ((red, "short"), (green, "long")):
+        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+        k = max(3, int(0.01 * w))  # anhängende Kerzen und Linien entfernen
+        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((k, k), np.uint8))
+        for x, y, bw, bh, area in cv2.connectedComponentsWithStats(mask)[2][1:]:
+            if 0.012 * w < bw < 0.035 * w and 0.7 < bw / bh < 1.5 and area > 0.6 * bw * bh:
+                out.append((float((x + bw / 2) / w), direction))
+    return sorted(out)
+
+
+# Farbton rot ab, Farbton grün von-bis, Helligkeit grün bis, Breite von-bis, Höhe von-bis, Füllung (Kerzengruppen sind anders)
+SIGN_STYLES = {"farbschild": (172, 50, 70, 215, 10, 30, 8, 18, 0.7),       # ForexLia
+               "diamondschild": (166, 78, 92, 255, 21, 28, 12, 17, 0.9)}   # Diamond Algo mit zwei Charts
+
+
+def find_signs(img: np.ndarray, style: str = "farbschild") -> list[tuple[float, str]]:
+    """Kleine rote/grüne Schilder "Sell"/"Buy" an der Farbe erkennen, die Schrift ist zu klein zum Lesen."""
+    r0, g0, g1, v1, w0, w1, h0, h1, fill = SIGN_STYLES[style]
+    hsv, w = cv2.cvtColor(img, cv2.COLOR_BGR2HSV), img.shape[1]
+    red = cv2.inRange(hsv, (0, 130, 170), (6, 255, 255)) | cv2.inRange(hsv, (r0, 130, 170), (180, 255, 255))
+    green = cv2.inRange(hsv, (g0, 90, 110), (g1, 255, v1))
+    found = []
+    for mask, direction in ((red, "short"), (green, "long")):
+        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))  # Schrift füllen
+        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((9, 11), np.uint8))  # Kerzen und Linien weg
+        for x, y, bw, bh, area in cv2.connectedComponentsWithStats(mask)[2][1:]:
+            if w0 < bw < w1 and h0 < bh < h1 and area > fill * bw * bh:
+                found.append((x + bw / 2, direction))
+    # mehrere genau untereinander sind die Tabelle, kein Schild
+    return sorted((float(x / w), d) for x, d in found
+                  if x < 0.93 * w and sum(abs(x - a) < 8 for a, _ in found) < 3)  # rechts davon ist die Preisskala
+
+
+def interpret(boxes, symbol: str, aliases: list[str], art: str | None = None) -> ChartSignal | None:
+    if not shows_symbol(boxes, aliases):
+        return None
+    all_boxes, boxes = boxes, [b for b in boxes if b[1] >= 0.6]
+
+    text = " ".join(t for t, *_ in boxes)
+    if re.search(r"NOT\s*TRIGGERED", text):  # Plan steht im Chart, Einstieg aber noch nicht erreicht
+        return None
+
+    def level(rx):
+        # nur eindeutige Werte: steht ein Level mehrfach verschieden im Bild, lieber nichts
+        vals = {to_float(m.group(1)) for t, *_ in boxes if (m := rx.search(t))} - {None}
+        if vals and max(vals) - min(vals) < 0.0003 * max(vals):  # 49,583 und 49,583.38 sind dasselbe
+            return max(vals, key=lambda v: len(str(v)))
+        return None
+
+    entry, sl, tp = (None,) * 3 if art == "schild" else (level(ENTRY_RE), level(SL_RE), level(TP_RE))
+    if entry is not None and tp is not None and abs(tp - entry) / entry > 0.1:
+        tp = None  # Lesefehler
+    ref = entry if entry is not None else tp
+    if sl is not None and ref is not None and sl != ref:
+        direction = "short" if sl > ref else "long"
+        lo, hi = sorted((sl, tp)) if tp is not None else (None, None)
+        ordered = entry is None or tp is None or lo < entry < hi
+        near = abs(sl - ref) / ref < 0.1  # 10 % Abstand wäre ein Lesefehler
+        return ChartSignal(symbol, direction, "level", entry, sl, tp) if ordered and near else None
+
+    if entry is not None and tp is not None and entry != tp and abs(tp - entry) / entry < 0.1:
+        # SL verdeckt: Richtung folgt auch aus der Lage von TP1. Ein Lesefehler würde sie umdrehen, deshalb muss sie
+        # zu den Schildern passen, falls welche da sind
+        signs = {"long" if m.group(1) in ("BUY", "LONG") else "short" for t, *_ in boxes if (m := LABEL_RE.match(t))}
+        if signs and ("long" if tp > entry else "short") not in signs:
+            return None
+        return ChartSignal(symbol, "long" if tp > entry else "short", "level", entry, None, tp)
+
+    if art == "level":
+        return None
+    labels, unclear = [], []
+    for t, conf, x, y in all_boxes:
+        words = FRAGMENT_RE.findall(t)
+        if not words or len(t) > 16:
+            continue
+        m = LABEL_RE.match(t)
+        if m and len(words) == 1 and conf >= 0.6:
+            labels.append((x, m.group(1), y))
+        else:
+            unclear.append(x)
+    # "Long | Short" nebeneinander in einer Zeile ist eine Tabelle, kein Signal
+    labels = [a for a in labels if not any(a[1] != b[1] and abs(a[2] - b[2]) < 0.02 and abs(a[0] - b[0]) < 0.2
+                                           for b in labels)]
+    if labels:
+        x, word, _ = max(labels)
+        if any(u > x for u in unclear):  # neueres Schild nicht sicher lesbar -> kein altes Signal melden
+            return None
+        return ChartSignal(symbol, "long" if word in ("BUY", "LONG") else "short", "schild", position=round(x, 2))
+    return None
+
+
+def read_charts(img: np.ndarray, charts: list[str], aliases: dict[str, list[str]],
+                bereiche: list[list[float]] | None = None, art: str | None = None,
+                prices: dict[str, float] | None = None, zoom: float = 2.0) -> tuple[dict[str, ChartSignal | None], dict[str, dict]]:
+    """Je Chart einen Bildteil lesen: bereiche = [[links, oben, rechts, unten], ...] als Anteil 0..1,
+    ohne Angabe gleich breite Spalten. Mit prices (echte Kurse) wird geprüft, welcher Markt wirklich zu sehen ist.
+
+    Rückgabe: Signale je Symbol und dazu {"tf": Zeitebene, "grund": warum kein Signal}."""
+    out: dict[str, ChartSignal | None] = {}
+    info: dict[str, dict] = {}
+    n, (h, w) = len(charts), img.shape[:2]
+    done: dict[tuple, list] = {}  # mehrere Märkte im selben Ausschnitt: nur einmal lesen
+    for i, expected in enumerate(charts):
+        x0, y0, x1, y1 = bereiche[i] if bereiche else (i / n, 0, (i + 1) / n, 1)
+        part = img[int(y0 * h):int(y1 * h), int(x0 * w):int(x1 * w)]
+        z = zoom * 1311 / w
+        if (key := (x0, y0, x1, y1)) not in done:
+            done[key] = ocr_boxes(cv2.resize(part, None, fx=z, fy=z, interpolation=cv2.INTER_CUBIC))
+        boxes = done[key]
+        symbol, reason = expected, ""
+        if art == "liste":  # Trade-Liste eines Bots. Sie blättert oft, ein fehlender Markt heißt also nicht "geschlossen"
+            pos = listed_position(boxes, "GOLD|XAU" if expected == "XAUUSD" else expected.removesuffix("USD"),
+                                  (prices or {}).get(expected))
+            table = sum(conf >= 0.6 and bool(re.search(r"\b(LONG|SHORT|SHRT|BUY|SELL)\b", t)) for t, conf, *_ in boxes) >= 3
+            pos = pos if table else None
+            out[expected] = ChartSignal(expected, pos[0], "tabelle", *pos[1:]) if pos else None
+            info[expected] = {"tf": None, "grund": "" if pos else "gerade nicht in der Liste" if table else "keine Liste erkennbar",
+                              "leer": False}
+            continue
+        if art == "position":  # Tabelle des Streamers, der Chart daneben ist egal
+            price = (prices or {}).get(expected)
+            pos = open_position(boxes, expected.removesuffix("USD"), price)
+            levels = (None, None)
+            if pos:
+                levels = terminal_levels(boxes, expected.removesuffix("USD"), *pos)
+                if levels == (None, None):
+                    levels = box_levels(part, boxes, *pos, price)
+            out[expected] = ChartSignal(expected, pos[0], "tabelle", pos[1], *levels) if pos else None
+            # Tabelle zu sehen, aber keine Zeile für diesen Markt: der Streamer hat gerade nichts offen
+            text = " ".join(t for t, conf, *_ in boxes if conf >= 0.6)
+            terminal = bool(re.search(r"FREE\s*MARG", text))  # MetaTrader: Markt steht auch in der Kursliste
+            table = terminal or bool(re.search(r"\bENTRY\b", text))
+            named = any(re.search(rf"(?<![A-Z]){expected.removesuffix('USD')}\W*(LONG|SHORT|BUY|SELL)?$", t) for t, *_ in boxes)
+            info[expected] = {"tf": None, "grund": "" if pos else "keine offene Position" if table else "keine Tabelle erkennbar",
+                              "leer": table and not pos and not (re.search(r"\b(BUY|SELL)\b", text) if terminal else named)}
+            continue
+        if prices:
+            symbol = symbol_by_price(boxes, prices, aliases, expected)
+            if symbol is None:
+                out.setdefault(expected, None)
+                info.setdefault(expected, {"tf": None, "grund": "kein Chart erkennbar (Werbung?)"})
+                continue
+        if art == "pfeile" or art in SIGN_STYLES:
+            arrows = (find_arrows(part) if art == "pfeile" else find_signs(part, art)) if shows_symbol(boxes, aliases[symbol]) else []
+            sig = ChartSignal(symbol, arrows[-1][1], "pfeil", position=round(arrows[-1][0], 2)) if arrows else None
+        elif art == "bedingung":
+            sign = condition_sign(boxes) if shows_symbol(boxes, aliases[symbol]) else None
+            sig = ChartSignal(symbol, sign[1], "schild", position=round(sign[0], 2)) if sign else None
+        elif art == "tabelle":
+            side = table_position(boxes) if shows_symbol(boxes, aliases[symbol]) else None
+            sig = ChartSignal(symbol, side, "tabelle") if side else None
+        else:
+            sig = interpret(boxes, symbol, aliases[symbol], art)
+        tf = read_timeframe(boxes)
+        if sig:
+            sig.timeframe = tf
+            levels = [v for v in (sig.entry, sig.sl, sig.tp) if v]
+            if prices and any(abs(v - prices[symbol]) / prices[symbol] > 0.1 for v in levels):
+                sig, reason = None, "Werte passen nicht zum Kurs"
+        else:
+            reason = "kein Signal im Chart"
+        if out.get(symbol) and sig and out[symbol].direction != sig.direction:
+            sig, reason = None, "zwei Charts widersprechen sich"
+        elif out.get(symbol) and not sig:
+            continue
+        out[symbol], info[symbol] = sig, {"tf": tf, "grund": reason}
+    return out, info

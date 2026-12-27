@@ -1,0 +1,52 @@
+# Die Streams stehen in streams.yaml.
+
+trading:
+  enabled: false            # false = nur messen, keine Orders. true = Demo-Trades
+  # Wie SL und TP gesetzt werden:
+  #   bot   = Abstand nach aktueller Schwankung (ATR), der Bot lernt die beste Kombination (Standard)
+  #   mitte = Median der SL- und TP1-Werte aller zustimmenden Streams
+  #   eng   = nächster SL und nächstes TP1 der Streams
+  #   weit  = fernster SL und fernstes TP1 der Streams
+  # Nennen die Streams keine Werte, gilt immer "bot". Im Messmodus laufen alle auf Papier zum Vergleich mit.
+  sl_tp: bot
+
+watch:
+  symbols: [BTCUSD]         # Umschalter: [BTCUSD], [XAUUSD] oder [BTCUSD, XAUUSD, ETHUSD]
+  loop_seconds: 10          # Pause zwischen zwei Durchgängen
+  recheck_minutes: 10       # so oft wird geprüft, welche Streams online sind
+
+# Symbol-Aliase -> MT5-Symbolname (Broker-Suffixe wie "XAUUSD.m" hier anpassen)
+symbols:
+  BTCUSD: ["BTC", "BITCOIN", "BTCUSD", "BTCUSDT", "XBT"]
+  XAUUSD: ["GOLD", "XAU", "XAUUSD"]
+  ETHUSD: ["ETH", "ETHEREUM", "ETHUSD", "ETHUSDT"]
+  XRPUSD: ["XRP", "RIPPLE", "XRPUSD", "XRPUSDT"]
+  SOLUSD: ["SOL", "SOLANA", "SOLUSD", "SOLUSDT"]
+  ADAUSD: ["ADA", "CARDANO", "ADAUSD", "ADAUSDT"]
+  DOGEUSD: ["DOGE", "DOGECOIN", "DOGEUSD", "DOGEUSDT"]
+
+consensus:
+  valid_candles: 3          # ein Signal gilt 3 Kerzen seiner Zeitebene (M5 = 15 Minuten)
+  min_streams: 2            # Vorgabe, eingestellt wird es im Bedienfenster (1 = jeder Stream einzeln)
+  min_weight_share: 0       # zusätzlich nötiger Anteil aller lesbaren Betreiber, 0 = aus
+  veto_share: 0.3           # sind 30 % oder mehr der neuen Signale dagegen, wird nicht gehandelt
+  cooldown_seconds: 900
+
+risk:
+  max_entry_deviation: 0.01 # Stream-Entry darf max. 1 % vom Kurs abweichen
+  atr_period: 14
+
+learning:
+  prior_alpha: 2
+  prior_beta: 2
+  decay: 0.98
+  mute_below: 0.35
+  mute_min_samples: 20
+  sl_atr_mults: [1.0, 1.5, 2.0, 2.5]
+  rr_ratios: [1.0, 1.5, 2.0, 3.0]
+  shadow_trades: true       # Einzelsignale virtuell verfolgen
+
+mt5:
+  deviation: 30
+  # RoboForex-Terminal fest wählen (es sind mehrere MT5-Terminals installiert)
+  path: "C:/Program Files/RoboForex MT5 Terminal/terminal64.exe"

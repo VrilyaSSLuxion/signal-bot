@@ -1,0 +1,8 @@
+MetaTrader5>=5.0.45
+numpy>=1.26
+opencv-python>=4.9
+rapidocr>=3.0
+onnxruntime>=1.20
+PyYAML>=6.0
+mcp>=1.2  # 1.x (FastMCP) und 2.x (MCPServer) werden unterstützt
+pywin32>=306

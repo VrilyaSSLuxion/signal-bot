@@ -1,0 +1,124 @@
+"""Eigene Einstellungen des Nutzers für SL/TP und Tradegröße (Bedienfenster)."""
+from __future__ import annotations
+
+DEFAULTS = {
+    "sl_tp": "stream",                               # stream (1:1, sonst bot) | bot | atr | prozent | mitte | eng | weit
+    "tp_regel": "stream",                            # stream (so wie oben gewählt) | fest | mindestens (Chance-Risiko)
+    "crv": 1.5,                                      # Chance-Risiko 1 : x, der TP liegt x-mal so weit weg wie der SL
+    "ea_handeln": False,                             # Trades fremder Trading-Bots nachhandeln, sonst nur auf Papier messen
+    "melden": True,                                  # kleines Fenster bei jedem neuen Signal
+    "atr": {"tf": "M15", "periode": 14, "sl": 1.5, "tp": 2.0},   # Abstand = Faktor x ATR
+    "prozent": {"sl": 1.0, "tp": 1.5},               # Abstand in Prozent vom Kurs
+    "groesse": "risiko",                             # risiko | lot
+    "risiko": 0.5,                                   # Prozent des Kontos je Trade
+    "lot": 0.01,
+    # Lot je Markt: 1 Lot ist je Coin sehr verschieden groß, diese Werte bewegen alle rund 5000 USD
+    "lots": {"BTCUSD": 0.1, "ETHUSD": 0.3, "XRPUSD": 0.06, "SOLUSD": 0.08, "ADAUSD": 0.04, "DOGEUSD": 0.1, "XAUUSD": 0.01},
+    "min_streams": 2,                                # 1 = jeder Stream handelt einzeln
+    # Nach einem Verlust größer weitermachen, je Stream und Markt. ab = Zeitpunkt des Einschaltens, Älteres zählt nicht
+    "martingale": {"an": False, "faktor": 1.5, "stufen": 3, "max_verlust": 2.0, "ab": 0.0},
+    "mehrfach": False,                               # neues Signal auch handeln, wenn schon ein Trade offen ist
+    "max_trades": 5,                                 # höchstens so viele Bot-Trades gleichzeitig
+    "max_spread": 50,                                # Spread höchstens so viel Prozent vom SL-Abstand
+    "magic": 251126,                                 # Hauptnummer
+    "magic_stream": True,                            # Stream-Nummer zweistellig anhängen: 251126 + 03
+}
+# (kleinster, größter) erlaubter Wert, für Bedienfenster und Bot
+TP_RULES = ["stream", "fest", "mindestens"]
+LIMITS = {"martingale.faktor": (1.1, 3), "martingale.stufen": (1, 8), "martingale.max_verlust": (0.1, 10), "crv": (0.2, 20), "atr.periode": (2, 200), "atr.sl": (0.1, 20), "atr.tp": (0.1, 50), "prozent.sl": (0.05, 20),
+          "prozent.tp": (0.05, 50), "risiko": (0.05, 5), "lot": (0.01, 10), "magic": (1, 9_999_999),
+          "min_streams": (1, 9), "max_trades": (1, 50), "max_spread": (5, 100)}
+TIMEFRAMES = ["M1", "M5", "M15", "M30", "H1", "H4"]
+MODES = ["stream", "bot", "atr", "prozent", "mitte", "eng", "weit"]
+
+
+def _number(value, key: str, default):
+    lo, hi = LIMITS[key]
+    return value if isinstance(value, (int, float)) and lo <= value <= hi else default
+
+
+def clean(s: dict) -> dict:
+    """Unvollständige oder unsinnige Werte durch Standardwerte ersetzen."""
+    d, out = DEFAULTS, {}
+    out["sl_tp"] = s.get("sl_tp") if s.get("sl_tp") in MODES else d["sl_tp"]
+    out["tp_regel"] = s.get("tp_regel") if s.get("tp_regel") in TP_RULES else d["tp_regel"]
+    out["crv"] = _number(s.get("crv"), "crv", d["crv"])
+    out["ea_handeln"] = s.get("ea_handeln") is True
+    out["melden"] = s.get("melden") is not False
+    a, p = s.get("atr") or {}, s.get("prozent") or {}
+    out["atr"] = {"tf": a.get("tf") if a.get("tf") in TIMEFRAMES else d["atr"]["tf"],
+                  "periode": int(_number(a.get("periode"), "atr.periode", d["atr"]["periode"])),
+                  "sl": _number(a.get("sl"), "atr.sl", d["atr"]["sl"]),
+                  "tp": _number(a.get("tp"), "atr.tp", d["atr"]["tp"])}
+    out["prozent"] = {k: _number(p.get(k), f"prozent.{k}", d["prozent"][k]) for k in ("sl", "tp")}
+    m = s.get("martingale") or {}
+    out["martingale"] = {"an": m.get("an") is True, "ab": m["ab"] if isinstance(m.get("ab"), (int, float)) else 0.0,
+                         **{k: _number(m.get(k), f"martingale.{k}", d["martingale"][k]) for k in ("faktor", "stufen", "max_verlust")}}
+    out["martingale"]["stufen"] = int(out["martingale"]["stufen"])
+    out["groesse"] = s.get("groesse") if s.get("groesse") in ("risiko", "lot") else d["groesse"]
+    out["risiko"] = _number(s.get("risiko"), "risiko", d["risiko"])
+    out["lot"] = _number(s.get("lot"), "lot", d["lot"])
+    lots = s.get("lots") or {"BTCUSD": out["lot"]}  # frühere Einstellung: ein Lot-Wert, damals nur Bitcoin
+    out["lots"] = {k: _number(lots.get(k), "lot", v) for k, v in d["lots"].items()}
+    for k in ("min_streams", "max_trades", "max_spread"):
+        out[k] = int(_number(s.get(k), k, d[k]))
+    out["magic"] = int(_number(s.get("magic"), "magic", d["magic"]))
+    out["mehrfach"] = s.get("mehrfach") is True
+    out["magic_stream"] = s.get("magic_stream") is not False
+    return out
+
+
+def coin(symbol: str) -> str:
+    return "Gold" if symbol.startswith("XAU") else symbol.removesuffix("USD")
+
+
+def fmt(v: float | None) -> str:
+    """Kurs mit so vielen Stellen, wie der Coin braucht: 49 565.48, 60.284, 0.04932."""
+    if not v:
+        return "–"
+    return f"{v:,.{2 if v >= 100 else 3 if v >= 10 else 4 if v >= 1 else 5}f}".replace(",", " ")
+
+
+def with_ratio(s: dict, direction: str, price: float, sl: float, tp: float) -> float:
+    """Take-Profit nach der Chance-Risiko-Einstellung: fest = genau 1 : crv, mindestens = nur weiter weg, nie näher."""
+    if s["tp_regel"] == "stream":
+        return tp
+    wanted = s["crv"] * abs(price - sl)
+    if s["tp_regel"] == "mindestens":
+        wanted = max(wanted, abs(tp - price))
+    return price + (wanted if direction == "long" else -wanted)
+
+
+def chain(symbol: str, streams: list[str]) -> tuple[str, str]:
+    """Wessen Verluste zusammen zählen: jeder Stream je Markt für sich, gemeinsame Signale je Markt zusammen."""
+    return symbol, streams[0] if len(streams) == 1 else "gemeinsam"
+
+
+def martingale_step(s: dict, closed: list[dict], symbol: str, streams: list[str]) -> int:
+    """0 = normale Größe. Nach jedem Verlust eine Stufe höher, nach einem Gewinn oder der letzten Stufe wieder 0."""
+    m = s["martingale"]
+    mine = [t for t in closed if t["ts"] >= m["ab"] and chain(t["symbol"], t["streams"]) == chain(symbol, streams)]
+    if not m["an"] or not mine:
+        return 0
+    last = max(mine, key=lambda t: t["closed_ts"])
+    step = last.get("stufe", 0) + (last["pnl"] < 0) if last["pnl"] <= 0 else 0
+    return step if step <= m["stufen"] else 0
+
+
+def trade_magic(s: dict, stream_nr: int) -> int:
+    return s["magic"] * 100 + stream_nr if s["magic_stream"] else s["magic"]
+
+
+def is_own(s: dict, magic: int) -> bool:
+    return magic == s["magic"] or magic // 100 == s["magic"]
+
+
+def own_variants(s: dict, direction: str, price: float, atr: float | None) -> dict[str, tuple[str, float, float]]:
+    """{"atr"|"prozent": (Name mit Werten, SL, TP)}. atr gehört zur Zeitebene und Periode aus s["atr"]."""
+    sign = 1 if direction == "long" else -1
+    p, a = s["prozent"], s["atr"]
+    out = {"prozent": (f"{p['sl']}%/{p['tp']}%", price * (1 - sign * p["sl"] / 100), price * (1 + sign * p["tp"] / 100))}
+    if atr:
+        out["atr"] = (f"ATR {a['tf']} {a['periode']} {a['sl']}/{a['tp']}",
+                      price - sign * a["sl"] * atr, price + sign * a["tp"] * atr)
+    return out

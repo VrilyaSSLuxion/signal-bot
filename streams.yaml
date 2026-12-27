@@ -1,0 +1,337 @@
+# Alle Streams, die in Frage kommen. Am einfachsten im Bedienfenster ändern, Reiter "Streams". Der Bot prüft selbst, welche gerade online sind:
+#   .\.venv\Scripts\python.exe -m signalbot.pool
+#
+# url:       Video-Link ODER Kanal-Link (https://www.youtube.com/@Kanal/live)
+# charts:    Symbole von links nach rechts, so wie sie im Bild nebeneinander stehen
+# timeframe: Zeitebene des Charts (M1, M5, M15, ...) oder auto = aus der Kopfzeile lesen
+# bereiche:  (optional) Lage der Charts im Bild als Anteil 0..1: [links, oben, rechts, unten]
+# art:       (optional) level | pfeile | farbschild | diamondschild | bedingung | position | tabelle (Zeile "Current Position") | liste (Trade-Liste eines Bots), wenn nur diese Art gelesen werden soll
+# zoom:      (optional) Vergrößerung vor dem Lesen, Standard 2, bei winziger Schrift 2.5 bis 3
+# nr:        feste Nummer des Streams, steht am Ende der Magic Number
+# kategorie: (optional) ea = Trading-Bot von anderen, steht im Bedienfenster in einer eigenen Gruppe
+# kanal:     YouTube-Kanal, trägt das Bedienfenster ein
+# aktiv:     false = Stream überspringen
+# betreiber: gleicher Betreiber/gleicher Indikator = zählt bei der Abstimmung nur EINMAL
+
+streams:
+- nr: 1
+  name: Relax&Trade BTC+ETH 1m
+  url: https://www.youtube.com/watch?v=HqypBUgne0c
+  charts: [BTCUSD, ETHUSD]
+  timeframe: M1
+  betreiber: relaxtrade
+  art: level
+  kanal: Forex & Crypto Live Signals
+- nr: 2
+  name: Infinity Algo BTC+ETH 5m
+  url: https://www.youtube.com/watch?v=LmQuxqWle8U
+  charts: [BTCUSD, ETHUSD]
+  timeframe: M5
+  betreiber: infinityalgo
+  kanal: Infinity Algo
+- nr: 3
+  name: Ocs Ai Trader BTC+ETH 5m
+  url: https://www.youtube.com/watch?v=dcprqLqW53I
+  charts: [BTCUSD, ETHUSD]
+  timeframe: M5
+  betreiber: ocsai
+  bereiche:
+  - [0.0, 0.065, 0.385, 0.685]
+  - [0.385, 0.065, 0.77, 0.685]
+  art: level
+  kanal: Ocs Ai Trader
+- nr: 4
+  name: ChartPrime BTC+ETH 15m
+  url: https://www.youtube.com/watch?v=kolGtBi9sHo
+  charts: [BTCUSD, ETHUSD]
+  timeframe: M15
+  betreiber: chartprime
+  kanal: ChartPrime
+- nr: 5
+  name: Diamond Algo BTC 5m
+  url: https://www.youtube.com/watch?v=t0gnKpWdG_c
+  charts: [BTCUSD]
+  timeframe: M5
+  betreiber: diamondalgo
+  art: level
+  kanal: Forex & Crypto Live
+- nr: 6
+  name: Diamond Algo BTC 15m
+  url: https://www.youtube.com/watch?v=bAOgL3fJMc8
+  charts: [BTCUSD]
+  timeframe: M15
+  betreiber: diamondalgo
+  art: level
+  kanal: Forex & Crypto Live
+- nr: 7
+  name: Lux Algo BTC (Miki)
+  url: https://www.youtube.com/watch?v=B8AQ_SdQpys
+  charts: [BTCUSD]
+  timeframe: auto
+  betreiber: miki
+  art: pfeile
+  bereiche:
+  - [0.03, 0.035, 0.79, 0.93]
+  kanal: Miki
+- nr: 8
+  name: Tomi Crypto BTC
+  url: https://www.youtube.com/watch?v=l4oBB8u57BA
+  charts: [BTCUSD]
+  timeframe: M15
+  betreiber: tomicrypto
+  bereiche:
+  - [0.0, 0.08, 0.79, 0.95]
+  art: level
+  kanal: Tomi Crypto
+- nr: 9
+  name: Relax&Trade Gold 1m
+  url: https://www.youtube.com/watch?v=6OGkxoouYD4
+  charts: [XAUUSD]
+  timeframe: M1
+  betreiber: relaxtrade
+  kanal: Forex & Crypto Live Signals
+- nr: 10
+  name: Million Moves Gold 1m
+  url: https://www.youtube.com/watch?v=-ps7V40GrA4
+  charts: [XAUUSD]
+  timeframe: M1
+  betreiber: millionmoves
+  kanal: Million Moves
+- nr: 11
+  name: Infinity Algo XRP+SOL 5m
+  url: https://www.youtube.com/watch?v=AljxQSnqR_Q
+  charts: [XRPUSD, SOLUSD]
+  timeframe: M5
+  betreiber: infinityalgo
+  kanal: Infinity Algo
+- nr: 12
+  name: Diamond Algo ETH 5m
+  url: https://www.youtube.com/watch?v=N7QGH-Bpp54
+  charts: [ETHUSD]
+  timeframe: M5
+  betreiber: diamondalgo
+  art: level
+  kanal: Forex & Crypto Live
+- nr: 13
+  name: Diamond Algo SOL 5m
+  url: https://www.youtube.com/watch?v=8W9ni27A3SI
+  charts: [SOLUSD]
+  timeframe: M5
+  betreiber: diamondalgo
+  art: level
+  kanal: Forex & Crypto Live
+- nr: 14
+  name: Diamond Algo XRP 5m
+  url: https://www.youtube.com/watch?v=WAFrHTkWKl8
+  charts: [XRPUSD]
+  timeframe: M5
+  betreiber: diamondalgo
+  art: level
+  kanal: Forex & Crypto Live
+- nr: 15
+  name: Diamond Algo DOGE 5m
+  url: https://www.youtube.com/watch?v=GqsDbgBRIu0
+  charts: [DOGEUSD]
+  timeframe: M5
+  betreiber: diamondalgo
+  art: level
+  kanal: Forex & Crypto Live
+- nr: 16
+  name: Diamond Algo ADA 5m
+  url: https://www.youtube.com/watch?v=LGykasE_TsM
+  charts: [ADAUSD]
+  timeframe: M5
+  betreiber: diamondalgo
+  art: tabelle
+  zoom: 2.5
+  kanal: Forex & Crypto Live
+- nr: 17
+  name: ForexLia BTC+ETH 5m
+  url: https://www.youtube.com/watch?v=fFrLWCCUY68
+  charts: [BTCUSD, ETHUSD]
+  timeframe: M5
+  betreiber: forexlia
+  kanal: ForexLia
+  art: farbschild
+- nr: 18
+  name: Sniperiq BTC 1m
+  url: https://www.youtube.com/watch?v=rHJypqb7tgI
+  charts: [BTCUSD]
+  timeframe: M1
+  betreiber: sniperiq
+  art: level
+  bereiche:
+  - [0, 0.06, 0.8, 0.94]
+  kanal: Sniperiq
+- nr: 19
+  name: Aurivex BTC 15m
+  url: https://www.youtube.com/watch?v=MWg884jANPs
+  charts: [BTCUSD]
+  timeframe: M15
+  betreiber: aurivex
+  art: level
+  bereiche:
+  - [0, 0, 0.8, 0.9]
+  kanal: Aurivex Forex
+- nr: 20
+  name: FX Algo Lab BTC 1m
+  url: https://www.youtube.com/watch?v=zAiGSzEL288
+  charts: [BTCUSD]
+  timeframe: M1
+  betreiber: fxalgolab
+  art: level
+  bereiche:
+  - [0, 0, 0.82, 0.7]
+  kanal: WEALTH Spring
+  zoom: 2.5
+- nr: 21
+  name: Infinity Algo Gold 5m
+  url: https://www.youtube.com/watch?v=rAZ1sEMA1FM
+  charts: [XAUUSD]
+  timeframe: M5
+  betreiber: infinityalgo
+  kanal: Infinity Algo
+- nr: 22
+  name: ForexLia Gold 5m
+  url: https://www.youtube.com/watch?v=Cf9klXhb0G8
+  charts: [XAUUSD]
+  timeframe: M5
+  betreiber: forexlia
+  art: farbschild
+  kanal: ForexLia
+- nr: 23
+  name: Daily Trading Tips BTC 1m
+  url: https://www.youtube.com/watch?v=3H4IVQejlDE
+  charts: [BTCUSD]
+  timeframe: M1
+  betreiber: dailytradingtips
+  kanal: Daily Trading Tips
+  art: level
+  bereiche:
+  - [0, 0.08, 0.84, 0.9]
+- nr: 24
+  name: Forex Education BTC 1m
+  url: https://www.youtube.com/watch?v=_NiE4UZDMZA
+  charts: [BTCUSD]
+  timeframe: M1
+  betreiber: forexeducationlive
+  kanal: Forex Education Live
+  art: bedingung
+- nr: 25
+  name: Target Hit BTC (eigene Trades)
+  url: https://www.youtube.com/watch?v=mqqcAwA7PsM
+  charts: [BTCUSD]
+  timeframe: M15
+  betreiber: targethit
+  kanal: Target Hit
+  art: position
+- nr: 26
+  name: Diamond Algo BTC 1h
+  url: https://www.youtube.com/watch?v=8qWJ8S6YHzo
+  charts: [BTCUSD]
+  timeframe: H1
+  betreiber: diamondalgo
+  kanal: Forex & Crypto Live
+  art: level
+- nr: 27
+  name: Diamond Algo BTC+ETH 5m
+  url: https://www.youtube.com/watch?v=Yt-nIJiCGr4
+  charts: [BTCUSD, ETHUSD]
+  timeframe: M5
+  betreiber: diamondalgo
+  kanal: Forex & Crypto Live
+  art: diamondschild
+- nr: 28
+  name: Diamond Algo BTC+ETH 1m
+  url: https://www.youtube.com/watch?v=oGwhObWjC0g
+  charts: [BTCUSD, ETHUSD]
+  timeframe: M1
+  betreiber: diamondalgo
+  kanal: Forex & Crypto Live
+  art: level
+  zoom: 2.5
+- nr: 29
+  name: Forex Education SOL 5m
+  url: https://www.youtube.com/watch?v=CF2SVyV8A4I
+  charts: [SOLUSD]
+  timeframe: M5
+  betreiber: forexeducationlive
+  kanal: Forex Education Live
+  art: bedingung
+- nr: 30
+  name: CapitalFlowAI (Papier-Konto)
+  url: https://www.youtube.com/watch?v=cVnjWwh6294
+  charts: [BTCUSD, ETHUSD, XRPUSD, SOLUSD, ADAUSD, DOGEUSD, XAUUSD]
+  timeframe: H1
+  art: liste
+  kategorie: ea
+  betreiber: capitalflowai
+  bereiche:
+  - [0, 0.42, 0.59, 0.85]
+  - [0, 0.42, 0.59, 0.85]
+  - [0, 0.42, 0.59, 0.85]
+  - [0, 0.42, 0.59, 0.85]
+  - [0, 0.42, 0.59, 0.85]
+  - [0, 0.42, 0.59, 0.85]
+  - [0, 0.42, 0.59, 0.85]
+- nr: 31
+  name: Hydra Lab (11 Coins)
+  url: https://www.youtube.com/watch?v=NcZ5mxr9WLM
+  charts: &id001 [BTCUSD, ETHUSD, XRPUSD, SOLUSD, ADAUSD, DOGEUSD]
+  timeframe: H1
+  art: liste
+  zoom: 2.5
+  kategorie: ea
+  betreiber: hydra lab
+  bereiche:
+  - [0, 0.77, 1, 0.9]
+  - [0, 0.77, 1, 0.9]
+  - [0, 0.77, 1, 0.9]
+  - [0, 0.77, 1, 0.9]
+  - [0, 0.77, 1, 0.9]
+  - [0, 0.77, 1, 0.9]
+- nr: 32
+  name: Prism (OKX-Konto)
+  url: https://www.youtube.com/watch?v=-ngjxjyaEYo
+  charts: *id001
+  timeframe: H1
+  art: liste
+  zoom: 3
+  kategorie: ea
+  betreiber: prism
+  bereiche:
+  - [0.74, 0.16, 1, 0.52]
+  - [0.74, 0.16, 1, 0.52]
+  - [0.74, 0.16, 1, 0.52]
+  - [0.74, 0.16, 1, 0.52]
+  - [0.74, 0.16, 1, 0.52]
+  - [0.74, 0.16, 1, 0.52]
+- nr: 33
+  name: René Balke (MetaTrader)
+  url: https://www.youtube.com/watch?v=4cr8WlKBH9A
+  charts: [BTCUSD, XAUUSD]
+  timeframe: M30
+  art: position
+  zoom: 3
+  kategorie: ea
+  betreiber: rené balke
+  bereiche:
+  - [0, 0, 1, 1]
+  - [0, 0, 1, 1]
+- nr: 34
+  name: Forex Trading Robot (Gold)
+  url: https://www.youtube.com/watch?v=k-gO7HFomss
+  charts: [XAUUSD]
+  timeframe: M5
+  art: position
+  kategorie: ea
+  betreiber: forex trading robot
+- nr: 35
+  name: Gold Queen EA
+  url: https://www.youtube.com/watch?v=NRhtocAqk40
+  charts: [XAUUSD]
+  timeframe: M1
+  art: position
+  zoom: 3
+  kategorie: ea
+  betreiber: gold queen ea
