@@ -4,6 +4,7 @@ Start:    BOT_STARTEN.bat (Bedienfenster) oder .\\.venv\\Scripts\\python.exe -m 
 Orders:   nur wenn der Schalter "Demo-Trades" im Bedienfenster an ist, und nur auf Demo-Konten
 Pause:    Datei state/PAUSED anlegen (oder MCP-Tool pause_bot), Beobachten und Lernen laufen weiter
 Beenden:  Strg+C
+Neustart: alle paar Stunden von selbst (Einstellung), das erledigt signalbot.starter
 """
 from __future__ import annotations
 
@@ -24,18 +25,27 @@ from . import mt5_bridge as mt
 from .browser import INNER, VIDEO, StreamBrowser
 from .chart_reader import ChartSignal, read_charts, sharpness
 from .chart_feed import ChartFeed
-from .common import (PAUSE_FILE, PREVIEW_DIR, PREVIEW_FILE, RELOAD_FILE, SIGNALS_LOG, STATUS_FILE, STOP_FILE, TRADES_FILE, WATCH_LOG, append_jsonl,
+from .common import (FRESH_FILE, HISTORY_FILE, PAUSE_FILE, PREVIEW_DIR, PREVIEW_FILE, RELOAD_FILE, RESTART_CODE, SIGNALS_LOG, STATUS_FILE, STOP_FILE, TRADES_FILE, WATCH_LOG, append_jsonl,
                      load_config, load_switches, read_json, setup_logging, write_json)
 from .learner import Learner, SLTPBandit
-from .levels import chain, martingale_step, coin, fmt, is_own, own_variants, trade_magic, with_ratio
-from .pool import POOL_FILE, check_all
+from .levels import chain, martingale_step, coin, fmt, in_hours, is_own, own_variants, trade_magic, with_ratio
+from .netz import Meter
+from .pool import POOL_FILE, all_streams, check_all
 from .voting import TF_MINUTES, Decision, SignalTracker, Vote, Voting, level_variants
 
 log = setup_logging()
 SHADOW_ARM = "1.5x1.5"
 SHADOW_MAX_AGE = 24 * 3600
-STALL_SECONDS = 180        # so lange ohne Bewegung = eingefroren
-REOPEN_SECONDS = 180       # eingefrorene Streams in diesem Abstand neu laden
+REOPEN_SECONDS = 120       # eingefrorene Streams frühestens in diesem Abstand neu laden, sonst nach der Einstellung "stall"
+SILENT_SECONDS = 600       # so lange kein lesbares Signal: neu laden, danach jedes Mal doppelt so lange warten
+FIX_SECONDS = 90           # Abstand zwischen zwei Versuchen, ein unscharfes Bild wieder scharf zu bekommen
+FIX_AT_ONCE = 3            # so viele Bilder je Durchgang reparieren
+FIX_TRIES = 3              # 720p wählen, neu laden, noch einmal 720p. Erst danach liegt es am Internet
+ROTATE_SLOTS = 3           # so viele Plätze wechseln beim Durchschalten
+ROTATE_READS = 3           # so oft gelesen, dann ist der Nächste dran
+ROTATE_SECONDS = 150       # oder nach dieser Zeit ohne Ergebnis
+NEAR = 0.25                # Kurs höchstens so weit weg vom Einstieg (Anteil am SL-Abstand): gleich kaufen statt Limit-Order
+LOW_MEMORY_SECONDS = 600   # so lange zu wenig Speicher: frisch starten, höchstens alle sechs Stunden
 FROZEN_TRIES = 4           # danach macht ein eingefrorener Stream Platz für einen wartenden
 PARK_SECONDS = 900         # und wird nach dieser Pause wieder versucht (ohne wartende: in diesem Abstand)
 LOADING_SECONDS = 75       # so lange darf eine Seite laden, dann neu öffnen
@@ -63,7 +73,7 @@ class Bot:
         self.learner = Learner(cfg)
         self.tracker = SignalTracker()
         self.voting = Voting(cfg)
-        self.trades = {"open": [], "closed": [], "shadow": [], "verlauf": [], **read_json(TRADES_FILE, {})}
+        self.trades = {"open": [], "closed": [], "shadow": [], "verlauf": [], "limit": [], **read_json(TRADES_FILE, {})}
         for kind in ("gemeinsam", "einzel"):  # ältere Einträge ohne laufende Nummer
             for i, e in enumerate((e for e in self.trades["verlauf"] if e["art"] == kind), 1):
                 e.setdefault("id", i)
@@ -74,7 +84,7 @@ class Bot:
         self.seen: dict[tuple, float] = {}    # (Stream, Symbol, Zeitebene) -> zuletzt lesbar
         self.readings: dict[str, dict] = {}   # Name -> letzter Stand, für Status und MCP
         self.browser: StreamBrowser | None = None
-        self.messages: list[dict] = []        # Hinweise für das Bedienfenster
+        self.messages: list[dict] = read_json(STATUS_FILE, {}).get("meldungen", [])  # Hinweise für das Bedienfenster
         self.warned: set[str] = set()
         self.covered: dict[str, float] = {}   # Name -> seit wann ein YouTube-Hinweis im Weg ist
         self.loading: dict[str, float] = {}   # Name -> seit wann die Seite lädt
@@ -86,7 +96,15 @@ class Bot:
         self.limit = START_STREAMS            # so viele Streams schafft das Internet, passt sich selbst an
         self.sharp: dict[str, float] = {}     # Name -> Bildschärfe beim letzten Lesen
         self.rank: dict[str, int] = {}        # Name -> Platz in der Reihenfolge, vorn = wichtiger
-        self.asked: set[str] = set()          # Streams, bei denen schon einmal 720p gewählt wurde
+        self.blur: dict[str, tuple] = {}      # Name -> (Versuche, wann zuletzt), um ein unscharfes Bild zu verbessern
+        self.soft: set[str] = set()           # Streams, die auch mit gutem Internet nicht schärfer senden
+        self.silent: dict[str, tuple] = {}    # Name -> (seit wann kein Signal lesbar, wie oft schon neu geladen)
+        self.reads: dict[str, int] = {}       # Name -> wie oft seit dem Öffnen gelesen, fürs Durchschalten
+        self.visited: dict[str, float] = {}   # Name -> wann er beim Durchschalten zuletzt dran war
+        self.net = Meter()
+        self.restart = False                  # True = Programm soll frisch starten
+        self.started = time.time()
+        self.low_since = 0.0
         self.parked: dict[str, float] = {}    # eingefrorene Streams, die Platz gemacht haben -> nächster Versuch
         self.good = 0                         # so viele Streams liefen vor der letzten Erhöhung scharf
         self.tries: dict[str, int] = {}       # Name -> wie oft die Seite hintereinander hing
@@ -111,6 +129,7 @@ class Bot:
         self.cfg["trading"]["enabled"] = new["handeln"]
         self.cfg["watch"]["symbols"] = new["symbole"]
         self.voting.min_operators = max(2, new["min_streams"])
+        self.tracker.forget = 7200 if new["durchschalten"] else 900  # reihum kommt jeder Stream nur ab und zu dran
         if magic_changed:
             self._check_magic()
         return changed
@@ -130,7 +149,10 @@ class Bot:
         e = {"art": kind, "id": last + 1, "ts": time.time(), "symbol": symbol, "richtung": direction, "streams": streams,
              "nr": sorted(self._nr(s) for s in streams), "entry": price, "sl": sl, "tp": tp, "variante": variant,
              "demo": False, "status": "läuft"}
-        self.trades["verlauf"] = (self.trades["verlauf"] + [e])[-500:]
+        self.trades["verlauf"].append(e)
+        for x in [x for x in self.trades["verlauf"][:-500] if x["status"] not in ("läuft", "wartet")]:
+            append_jsonl(HISTORY_FILE, x)  # Älteres auslagern, die Auswertung liest beides
+            self.trades["verlauf"].remove(x)
         return e
 
     def _update_history(self) -> None:
@@ -202,11 +224,15 @@ class Bot:
     def _fill(self) -> None:
         """Wartende Streams nach und nach öffnen: wenige laden gleichzeitig, und nur so viele, wie der PC schafft."""
         reason, now = "", time.time()
+        if self.switches["durchschalten"]:
+            fixed = self._fixed()
+            self.queue.sort(key=lambda r: (r["name"] not in fixed, self.visited.get(r["name"], 0), self.rank.get(r["name"], 99)))
         while (ready := [r for r in self.queue if self.parked.get(r["name"], 0) <= now]) and not STOP_FILE.exists():
             if len(self.loading) >= LOAD_AT_ONCE:
                 reason = "wartet, bis andere geladen sind"
-            elif len(self.streams) >= self.limit:
-                reason = "wartet, Internet zu langsam"
+            elif len(self.streams) >= self._places():
+                reason = ("wartet, kommt beim Durchschalten dran" if self.switches["durchschalten"] else
+                          "wartet, höchste Zahl erreicht" if self.limit >= self.switches["max_offen"] else "wartet, bis das Internet reicht")
             elif not self._enough_memory():
                 reason = "wartet, Speicher voll"
             elif len(self.streams) >= MIN_STREAMS_OPEN and (full := self._pc_full()):
@@ -221,10 +247,11 @@ class Bot:
             self.readings[r["name"]] = {"nr": r["nr"], "ts": now, "stand": reason or "wartet"}
             if (at := self.parked.get(r["name"], 0)) > now:
                 self.readings[r["name"]]["stand"] = f"wartet, eingefroren, neuer Versuch {time.strftime('%H:%M', time.localtime(at))}"
-        if reason.endswith(("langsam", "voll")) and time.time() - self.last_wait_note > 1800:
+        if reason.endswith(("reicht", "voll")) and time.time() - self.last_wait_note > 1800:
             self.last_wait_note = time.time()
             why = "Das Internet" if "Internet" in reason else "Die Festplatte" if "Festplatte" in reason else "Der Arbeitsspeicher"
-            self._notify(f"{why} reicht gerade für {len(self.streams)} Streams. Es warten: Nr. "
+            more = "Alle paar Minuten kommen zwei dazu, solange die Bilder scharf bleiben. " if why == "Das Internet" else ""
+            self._notify(f"{why} reicht gerade für {len(self.streams)} Streams, {len(self.queue)} warten. {more}Es warten: Nr. "
                          + ", ".join(str(r["nr"]) for r in self.queue))
 
     def _commands(self) -> None:
@@ -256,6 +283,31 @@ class Bot:
             else:
                 (PREVIEW_DIR / f"{r['nr']}.png").unlink(missing_ok=True)
 
+    def _places(self) -> int:
+        """So viele Streams dürfen gerade offen sein: was das Internet schafft, höchstens die Einstellung."""
+        return min(self.limit, self.switches["max_offen"])
+
+    def _fixed(self) -> set[str]:
+        """Beim Durchschalten bleiben die wichtigsten Streams immer offen, der Rest teilt sich die übrigen Plätze."""
+        names = [n for n in [*self.streams, *(r["name"] for r in self.queue)] if n not in self.parked]
+        slots = min(ROTATE_SLOTS, max(1, self._places() - 1))
+        return set(sorted(names, key=lambda n: self.rank.get(n, 99))[:self._places() - slots])
+
+    def _rotate(self) -> None:
+        """Durchschalten: fertig gelesene Streams machen Platz für den, der am längsten nicht dran war."""
+        now = time.time()
+        waiting = sum(self.parked.get(r["name"], 0) <= now for r in self.queue)
+        fixed = self._fixed()
+        for name in [n for n in self.streams if n not in fixed]:
+            if waiting <= 0 or len(self.streams) < self._places():
+                return
+            if self.reads.get(name, 0) >= ROTATE_READS or now - self.progress[name]["opened"] > ROTATE_SECONDS:
+                r = self.streams[name]
+                self._drop(name, keep=True)
+                self.visited[name] = now
+                self.queue.append(r)
+                waiting -= 1
+
     def _prefer(self, r: dict, by_user: bool = True) -> None:
         """Ein wartender Stream soll jetzt laufen: ist kein Platz, macht der unwichtigste offene Platz."""
         if not self._enough_memory():
@@ -264,7 +316,7 @@ class Bot:
         self.parked.pop(r["name"], None)
         if by_user:
             self.rank[r["name"]] = -1
-        if len(self.streams) >= self.limit:
+        if len(self.streams) >= self._places():
             last = self.streams[max(self.streams, key=lambda n: self.rank.get(n, 99))]
             self._drop(last["name"])
             self.queue.append(last)
@@ -286,32 +338,46 @@ class Bot:
         Hängt es öfter, ist das Internet zu langsam: dann bleiben weniger Streams offen und die übrigen warten."""
         now = time.time()
         self.tries = {n: c for n, c in self.tries.items() if n in self.loading}  # inzwischen geladen: vergessen
-        known = [n for n in self.streams if n in self.sharp and now - self.progress[n]["opened"] > 90]
+        rotating = self.switches["durchschalten"]
+        if rotating:
+            self._rotate()
+        while len(self.streams) > self.switches["max_offen"]:  # Einstellung wurde verkleinert
+            self._pause_last()
+        known = [n for n in self.streams if n in self.sharp and n not in self.soft and now - self.progress[n]["opened"] > 45]
         blurred = [n for n in known if self.sharp[n] < SHARP]
-        if now - self.last_raise > RAISE_SECONDS and known and not self.loading:
-            if len(blurred) > BLUR_SHARE * len(known) and len(self.streams) > MIN_STREAMS_OPEN:
-                less = min(self.limit, len(self.streams)) * 3 // 4
-                self.limit = max(MIN_STREAMS_OPEN, less, self.good if self.good < len(self.streams) else 0)  # nur der Versuch war zu viel
+        self.blur = {n: v for n, v in self.blur.items() if n in blurred or n not in known}  # wieder scharf: vergessen
+        hopeless = [n for n in blurred if self.blur.get(n, (0, 0))[0] >= FIX_TRIES]
+        fixable = [n for n in blurred if n not in hopeless and now - self.blur.get(n, (0, 0))[1] > FIX_SECONDS]
+        # Erst reparieren: gemessen wurden im schwankenden WLAN fast alle Bilder klein, mit gewähltem 720p blieben sie scharf
+        still = [n for n in blurred if self.blur.get(n, (0, now))[0] and now - self.blur[n][1] > FIX_SECONDS / 2]
+        too_many = len(still) > BLUR_SHARE * len(known) and len(self.streams) > MIN_STREAMS_OPEN
+        if not (too_many and now - self.last_raise > RAISE_SECONDS):
+            for name in fixable[:FIX_AT_ONCE]:
+                self._sharpen(name, now, reload=len(blurred) <= BLUR_SHARE * len(known))  # Neuladen kostet viel Leitung
+        calm = not self.loading or rotating  # beim Durchschalten lädt immer etwas
+        if now - self.last_raise > RAISE_SECONDS and known and calm:
+            if too_many:
+                most = len(blurred) > 0.6 * len(known)
+                less = int(min(self.limit, len(self.streams)) * (0.6 if most else 0.75))
+                before = self.good if self.good < len(self.streams) and not most else 0  # nur der letzte Versuch war zu viel
+                self.limit = max(MIN_STREAMS_OPEN, less, before)
                 self.good = 0
-                for name in sorted(self.streams, key=lambda n: self.rank.get(n, 99))[self.limit:]:
-                    r = self.streams[name]
-                    self._drop(name)
-                    self.queue.append(r)
-                self.queue.sort(key=lambda r: self.rank.get(r["name"], 99))
+                while len(self.streams) > self.limit:
+                    self._pause_last()
+                self.blur.clear()  # mit mehr Platz in der Leitung werden die übrigen jetzt einzeln wieder scharf gemacht
                 self.last_raise = now + LOWER_PAUSE - RAISE_SECONDS if len(blurred) < len(known) else now
-                log.info("%d von %d Bildern unscharf, Internet zu langsam: nur noch %d Streams", len(blurred), len(known), self.limit)
-            elif late := [n for n in blurred if n not in self.asked]:  # die Leitung reicht, nur dieser blieb klein
-                self.asked.add(late[0])
-                done = self.browser.set_quality(late[0])
-                self.browser.return_focus()
-                log.info("%s: Bild unscharf, 720p %s", late[0], "gewählt" if done else "ließ sich nicht wählen")
-            elif self.queue and len(self.streams) >= self.limit:
+                log.info("%d von %d Bildern unscharf (%s), Internet zu langsam: nur noch %d Streams", len(blurred), len(known),
+                         ", ".join(blurred), self.limit)
+            elif hopeless:  # fast alle anderen sind scharf: dieser Stream sendet so, das liegt nicht an der Leitung
+                log.info("Senden von sich aus unscharf: %s", ", ".join(hopeless))
+                self.soft.update(hopeless)
+            elif not blurred and self.queue and len(self.streams) >= self.limit < self.switches["max_offen"]:
                 self.last_raise = now
                 self.good = len(self.streams)
                 self.limit += 2
         for r in [r for r in self.queue if self.parked.get(r["name"], now) < now]:  # Pause um: eingefrorenen wieder probieren
             del self.parked[r["name"]]
-            if any(self.rank.get(n, 99) > self.rank.get(r["name"], 99) for n in self.streams):
+            if not rotating and any(self.rank.get(n, 99) > self.rank.get(r["name"], 99) for n in self.streams):
                 self._prefer(r, by_user=False)
         stuck = [n for n, since in self.loading.items() if n in self.streams and now - since > LOADING_SECONDS]
         if not stuck or now - self.last_heal < HEAL_SECONDS or not self._enough_memory():
@@ -334,11 +400,32 @@ class Bot:
                     log.info("Seite hängt, wird neu geladen: %s", name)
                     self._open(self.streams[name])
 
-    def _drop(self, name: str) -> None:
+    def _pause_last(self) -> None:
+        """Den unwichtigsten offenen Stream schließen, er wartet dann wieder."""
+        r = self.streams[max(self.streams, key=lambda n: self.rank.get(n, 99))]
+        self._drop(r["name"])
+        self.queue.append(r)
+        self.queue.sort(key=lambda r: self.rank.get(r["name"], 99))
+
+    def _sharpen(self, name: str, now: float, reload: bool) -> None:
+        """Unscharfes Bild: YouTube bleibt nach einer kurzen Störung oft auf kleiner Auflösung hängen."""
+        tries = self.blur.get(name, (0, 0))[0]
+        if tries == 1 and reload:
+            log.info("%s: Bild immer noch unscharf, wird neu geladen", name)
+            self._open(self.streams[name])
+        else:
+            done = self.browser.set_quality(name)
+            self.browser.return_focus()
+            log.info("%s: Bild unscharf, 720p %s", name, "gewählt" if done else "ließ sich nicht wählen")
+        self.blur[name] = (tries + 1, now)
+
+    def _drop(self, name: str, keep: bool = False) -> None:
+        """Fenster schließen. keep = die gelesenen Signale merken, weil der Stream gleich wieder dran ist."""
         self.browser.close(name)
-        for d in (self.streams, self.readings, self.loading, self.progress, self.covered, self.tries, self.sharp):
+        for d in (self.streams, self.readings, self.loading, self.progress, self.covered, self.tries, self.sharp, self.blur, self.reads, self.silent):
             d.pop(name, None)
-        self._forget(name)
+        if not keep:
+            self._forget(name)
 
     def _refresh_streams(self) -> None:
         """Online-Prüfung im Hintergrund, damit langsames Internet das Lesen und Handeln nicht aufhält."""
@@ -406,7 +493,8 @@ class Bot:
         """True, wenn in keinem Markt des Streams der Spread gerade einen Trade zulässt."""
         for sym in set(r["charts"]) & set(self.cfg["watch"]["symbols"]):
             q, a = mt.bid_ask(sym), mt.atr(sym, self.risk["atr_period"], "M15")
-            if q and a and 100 * (q[1] - q[0]) / (1.5 * a) <= self.switches["max_spread"]:
+            most = self.switches["spreads"].get(sym, 0)
+            if q and a and 100 * (q[1] - q[0]) / (1.5 * a) <= self.switches["max_spread"] and not (most and mt.spread_points(sym) > most):
                 return False
         return True
 
@@ -419,8 +507,8 @@ class Bot:
             self.streams.pop(r["name"], None)
             return
         self.streams[r["name"]] = r
-        self.asked.discard(r["name"])
         self.sharp.pop(r["name"], None)
+        self.reads.pop(r["name"], None)
         self.loading[r["name"]] = time.time()
         now, old = time.time(), self.progress.get(r["name"], {})
         self.progress[r["name"]] = {"frame": old.get("frame") if old.get("frozen") else None, "since": now,
@@ -442,7 +530,7 @@ class Bot:
                 p["frozen"], p["tries"] = False, 0
                 self._forget(name)
             p["frame"], p["since"] = frame, now
-        elif now - p["since"] > STALL_SECONDS:
+        elif now - p["since"] > self.switches["stall"]:
             if not p["frozen"]:
                 log.info("%s: EINGEFROREN, zählt nicht mit, wird weiter geprüft", name)
                 p["frozen"] = True
@@ -459,10 +547,9 @@ class Bot:
                     self._open(r)
         return not p["frozen"]
 
-    @staticmethod
-    def _retry_after(p: dict) -> int:
+    def _retry_after(self, p: dict) -> int:
         """Sekunden bis zum nächsten Neuladen eines eingefrorenen Streams."""
-        return REOPEN_SECONDS if p["tries"] <= FROZEN_TRIES else PARK_SECONDS
+        return max(REOPEN_SECONDS, self.switches["stall"]) if p["tries"] <= FROZEN_TRIES else PARK_SECONDS
 
     def _read_stream(self, name: str, closed: set[str]) -> None:
         s, now = self.streams[name], time.time()
@@ -515,28 +602,48 @@ class Bot:
             self.seen[(name, sym, tf)] = now
             if self.tracker.update(f"{name}|{tf}", sym, sig, now):
                 self.last_new[(name, sym, tf)] = shown[sym]["neu"] = now
-                self._on_signal(Vote(name, s["betreiber"], tf, sym, sig.direction, now, sig.entry, sig.sl, sig.tp))
+                self._on_signal(Vote(name, s["betreiber"], tf, sym, sig.direction, now, sig.entry, sig.sl, sig.tp), self.tracker.late)
+        self.reads[name] = self.reads.get(name, 0) + 1
         good = any("richtung" in c for c in shown.values())
+        empty = any(i["grund"] in ("keine offene Position", "gerade nicht in der Liste") for i in info.values())
+        self._watch_silence(name, good or empty, now)
         self.readings[name] = {"nr": s["nr"], "stand": "gelesen" if good else "kein Signal erkennbar (evtl. Werbung)",
                                "ts": now, "charts": shown}
 
+    def _watch_silence(self, name: str, good: bool, now: float) -> None:
+        """Lange kein lesbares Signal: vielleicht hängt Werbung oder ein Hinweis fest, dann hilft neu laden."""
+        if good:
+            self.silent.pop(name, None)
+            return
+        since, tries = self.silent.setdefault(name, (now, 0))
+        if now - since > SILENT_SECONDS * 2 ** min(tries, 4):
+            log.info("%s: %d Minuten kein Signal lesbar, wird neu geladen", name, (now - since) // 60)
+            self.silent[name] = (now, tries + 1)
+            self._open(self.streams[name])
+
     # ---------- Signale ----------
-    def _on_signal(self, v: Vote) -> None:
+    def _on_signal(self, v: Vote, late: float = 0.0) -> None:
+        """late = so viele Sekunden kann das Signal schon alt sein, weil der Stream nicht offen war."""
+        if late:
+            log.info("Später entdeckt, höchstens %.0f Minuten alt", late / 60)
         log.info("NEUES SIGNAL %s: %s %s %s entry=%s sl=%s tp=%s", v.stream, v.timeframe, v.direction,
                  v.symbol, v.entry, v.sl, v.tp)
-        append_jsonl(SIGNALS_LOG, {**vars(v), "mt5_ts": mt.server_time(v.symbol)})
+        append_jsonl(SIGNALS_LOG, {**vars(v), "spaet": round(late), "mt5_ts": mt.server_time(v.symbol)})
         self.feed.vote(v)
-        self.voting.add(v)
-        if self.cfg["learning"]["shadow_trades"]:
+        if late <= 60 * self.switches["nachholen"]:
+            self.voting.add(v)
+        if self.cfg["learning"]["shadow_trades"] and late <= 60 * self.switches["nachholen"]:
             self._open_shadow(v)
         entry = None
         if self.switches["min_streams"] == 1 and not self.learner.streams.muted(v.stream):
             levels = bool(v.sl and v.tp)
             entry = self._on_decision(Decision(v.symbol, v.direction, v.timeframe, [v.stream], 1.0, v.entry, v.sl, v.tp,
                                        [v.sl] if v.sl else [], [v.tp] if v.tp else [], v.stream,
-                                       [(v.stream, v.sl, v.tp)] if levels else []), v.ts)
+                                       [(v.stream, v.sl, v.tp)] if levels else []), v.ts, late)
         if entry and entry["demo"]:
             result = f"Demo-Trade offen, {entry['lot']:g} Lot"
+        elif entry and entry["status"] == "wartet":
+            result = f"Limit-Order bei {fmt(entry['entry'])}, {entry['lot']:g} Lot"
         elif entry:
             result = "Kein Trade: " + entry.get("hinweis", "nur messen")
         else:
@@ -591,6 +698,13 @@ class Bot:
                 still_open.append(s)
         self.trades["shadow"] = still_open
 
+    def _risk(self) -> float:
+        """Risiko je Trade als Anteil am Konto. Fester Betrag: umgerechnet auf den Kontostand von jetzt."""
+        if self.switches["groesse"] == "usd":
+            equity = mt.account().get("equity", 0)
+            return self.switches["risiko_usd"] / equity if equity > 0 else 0.0
+        return self.switches["risiko"] / 100
+
     def _lot(self, symbol: str) -> float | None:
         return self.switches["lots"].get(symbol, 0.01) if self.switches["groesse"] == "lot" else None
 
@@ -606,7 +720,7 @@ class Bot:
         tp = with_ratio(s, "long", q[1], sl, tp)
         return {"symbol": sym, "kurs": q[1], "spread": q[1] - q[0], "sl_abstand": q[1] - sl, "tp_abstand": tp - q[1],
                 "geschaetzt": s["sl_tp"] not in own,
-                **mt.size(sym, q[1] - sl, s["risiko"] / 100, self._lot(sym))}
+                "punkte": mt.spread_points(sym), **mt.size(sym, q[1] - sl, self._risk(), self._lot(sym))}
 
     # ---------- Demo-Trades ----------
     def _own(self, d: Decision, price: float) -> dict[str, tuple[str, float, float]]:
@@ -631,14 +745,27 @@ class Bot:
         arm = self.learner.sltp.choose(d.symbol)  # "bot", oder die Streams nennen keine brauchbaren Werte
         return arm, *SLTPBandit.levels(arm, d.direction, price, a)
 
-    def _on_decision(self, d: Decision, now: float) -> dict | None:
+    def _on_decision(self, d: Decision, now: float, late: float = 0.0) -> dict | None:
         log.info("ABSTIMMUNG: %s", d)
         q, a = mt.bid_ask(d.symbol), mt.atr(d.symbol, self.risk["atr_period"], d.timeframe)
         if q is None or a is None:
             log.warning("Kein Kurs für %s, Abstimmung verfällt", d.symbol)
             return None
-        price = q[1] if d.direction == "long" else q[0]
+        market = price = q[1] if d.direction == "long" else q[0]
         arm, sl, tp = self._levels(d, price, a)
+        way = ""  # leer = sofort, "limit" = Limit-Order am Einstieg des Streams, sonst der Grund für keinen Trade
+        if late:
+            if self.switches["limit"] and d.entry and abs(d.entry - price) / price <= self.risk["max_entry_deviation"]:
+                gone = (1 if d.direction == "long" else -1) * (price - d.entry)  # so weit ist der Kurs schon weggelaufen
+                arm, sl, tp = self._levels(d, d.entry, a)
+                if gone > NEAR * abs(d.entry - sl):
+                    way, price = "limit", d.entry
+                else:
+                    arm, sl, tp = self._levels(d, price, a)
+            elif late > 60 * self.switches["nachholen"]:
+                way = f"Signal zu alt (bis {late / 60:.0f} min)"
+            if way in ("", "limit") and (hit := mt.touched(d.symbol, late, d.direction, sl, tp)):
+                way = f"{hit} war schon erreicht"
         append_jsonl(SIGNALS_LOG, {"abstimmung": vars(d), "ts": now, "mt5_ts": mt.server_time(d.symbol),
                                    "preis": price, "variante": arm, "sl": sl, "tp": tp})
         self.feed.decision(d, price, sl, tp)
@@ -649,12 +776,21 @@ class Bot:
             self._notify(text)
         else:  # einzelne Streams melden oft, da reicht der Hinweis beim Trade
             log.info("%s (%s)", text, d.lead)
-        self._paper_decision(d)  # läuft immer mit, daraus lernt der Bot
+        if not late:
+            self._paper_decision(d)  # läuft immer mit, daraus lernt der Bot
         entry = self._remember("gemeinsam", d.symbol, d.direction, d.streams, price, sl, tp, arm)
-        self._execute(d, price, arm, sl, tp, entry)
+        if way not in ("", "limit"):
+            entry["hinweis"] = way
+            entry |= {"status": "ausgelassen", "ende": now}  # auch auf Papier nicht verfolgen, der Verlauf ist schon bekannt
+            log.info("%s: %s übersprungen", way, d.symbol)
+        else:
+            self._execute(d, price, arm, sl, tp, entry, market if way else None)
+            if way and entry["status"] == "läuft":  # Limit nicht gesetzt: auf Papier gäbe es keinen ehrlichen Einstieg
+                entry |= {"status": "ausgelassen", "ende": now}
         return entry
 
-    def _execute(self, d: Decision, price: float, arm: str, sl: float, tp: float, entry: dict) -> None:
+    def _execute(self, d: Decision, price: float, arm: str, sl: float, tp: float, entry: dict, market: float | None = None) -> None:
+        """market gesetzt = Limit-Order bei price, der Kurs steht gerade bei market."""
         if not self.cfg["trading"]["enabled"]:
             log.info("Messmodus: %s %s wird nur auf Papier verfolgt", d.direction, d.symbol)
             return
@@ -664,7 +800,16 @@ class Bot:
         if not self.switches["ea_handeln"] and all(self.streams.get(n, {}).get("kategorie") == "ea" for n in d.streams):
             entry["hinweis"] = "Trading-Bot, nur Papier"
             return
+        off = {x["name"] for x in all_streams() if x.get("handeln") is False}
+        if off.issuperset(d.streams):
+            entry["hinweis"] = "Stream steht auf „nur Papier“"
+            return
+        if not in_hours(self.switches):
+            entry["hinweis"] = "außerhalb der Handelszeit"
+            return
         single = len(d.streams) == 1
+        for t in [t for t in self.trades["limit"] if t["symbol"] == d.symbol and t["streams"] == d.streams]:
+            self._cancel_limit(t, "neues Signal")
         tickets = {t["position"] for t in self.trades["open"]}  # auch Trades mit einer früheren Magic Number
         positions = [p for p in mt.positions() if p.ticket in tickets or is_own(self.switches, p.magic)]
         if single:  # jeder Stream darf je Markt einen eigenen Trade haben
@@ -672,18 +817,23 @@ class Bot:
         else:
             busy = any(p.symbol == d.symbol for p in positions)
         busy = busy and not self.switches["mehrfach"]
-        if busy or len(positions) >= self.switches["max_trades"]:
+        if busy or len(positions) + len(self.trades["limit"]) >= self.switches["max_trades"]:
             entry["hinweis"] = "schon ein Trade offen" if busy else "Höchstzahl offener Trades erreicht"
             log.info("%s: %s übersprungen", entry["hinweis"], d.symbol)
             return
         if self.switches["martingale"]["an"] and any(
-                chain(t["symbol"], t["streams"]) == chain(d.symbol, d.streams) for t in self.trades["open"]):
+                chain(t["symbol"], t["streams"]) == chain(d.symbol, d.streams) for t in self.trades["open"] + self.trades["limit"]):
             entry["hinweis"] = "Martingale: voriger Trade läuft noch"  # erst sein Ergebnis bestimmt die nächste Größe
             log.info("%s: %s übersprungen", entry["hinweis"], d.symbol)
             return
         bid, ask = mt.bid_ask(d.symbol) or (0, 0)
         if (share := 100 * (ask - bid) / abs(price - sl)) > self.switches["max_spread"]:
             entry["hinweis"] = f"Spread zu groß ({share:.0f} % vom SL-Abstand)"
+            log.info("%s: %s übersprungen", entry["hinweis"], d.symbol)
+            return
+        most, points = self.switches["spreads"].get(d.symbol, 0), mt.spread_points(d.symbol)
+        if most and points > most:
+            entry["hinweis"] = f"Spread {points} Punkte, erlaubt {most}"
             log.info("%s: %s übersprungen", entry["hinweis"], d.symbol)
             return
         if d.entry and abs(d.entry - price) / price > self.risk["max_entry_deviation"]:
@@ -693,6 +843,9 @@ class Bot:
         lead = next((s for s, a, b in d.pairs if a == sl), d.lead)
         magic = trade_magic(self.switches, self._nr(lead))
         step, lot, risk = self._trade_size(d, abs(price - sl))
+        if market is not None:
+            self._place_limit(d, price, arm, sl, tp, entry, magic, step, lot, risk)
+            return
         res = mt.place_market(d.symbol, d.direction, sl, tp, risk, magic,
                               self.cfg["mt5"]["deviation"], "SignalBot " + "+".join(f"S{n}" for n in entry["nr"]),
                               lot)
@@ -705,9 +858,49 @@ class Bot:
         self.trades["open"].append({**res, "symbol": d.symbol, "direction": d.direction, "arm": arm,
                                     "magic": magic, "stufe": step, "streams": d.streams, "sl": sl, "tp": tp, "ts": time.time()})
 
+    def _place_limit(self, d: Decision, price: float, arm: str, sl: float, tp: float, entry: dict, magic: int, step: int,
+                     lot: float | None, risk: float) -> None:
+        res = mt.place_limit(d.symbol, d.direction, price, sl, tp, risk, magic,
+                             "SignalBot " + "+".join(f"S{n}" for n in entry["nr"]), lot, self.switches["limit_min"])
+        if "error" in res:
+            entry["hinweis"] = res["error"]
+            self._notify(f"Limit-Order {d.direction} {coin(d.symbol)} nicht möglich: {res['error']}")
+            return
+        self._notify(f"Limit-Order {d.direction} {coin(d.symbol)} bei {fmt(price)}, {res['volume']} Lot, Streams: {', '.join(d.streams)}")
+        entry |= {"status": "wartet", "order": res["order"], "lot": res["volume"], "stufe": step, "magic": magic}
+        self.trades["limit"].append({**res, "symbol": d.symbol, "direction": d.direction, "arm": arm, "magic": magic, "stufe": step,
+                                     "streams": d.streams, "sl": sl, "tp": tp, "ts": time.time()})
+
+    def _cancel_limit(self, t: dict, why: str) -> None:
+        """Löschen. Ob das geklappt hat oder die Order noch schnell ausgeführt wurde, sieht _check_limits danach."""
+        t["grund"] = why
+        mt.cancel_order(t["order"])
+
+    def _check_limits(self) -> None:
+        """Limit-Orders: ausgeführt -> normaler Trade. Abgelaufen, TP schon erreicht oder Handelszeit vorbei -> weg."""
+        waiting = []
+        for t in self.trades["limit"]:
+            state, position, price = mt.order_state(t["order"])
+            entry = next((e for e in self.trades["verlauf"] if e.get("order") == t["order"]), {})
+            if state == "offen":
+                self.trades["open"].append({k: v for k, v in t.items() if k not in ("order", "grund")} | {
+                    "position": position, "price": price, "ts": time.time()})
+                entry |= {"status": "läuft", "demo": True, "position": position, "entry": price}
+                self._notify(f"Limit-Order ausgeführt: {t['direction']} {coin(t['symbol'])}, {t['volume']} Lot bei {fmt(price)}")
+            elif state == "weg":
+                entry |= {"status": "ausgelassen", "ende": time.time(), "hinweis": "Limit gelöscht: " + t.get("grund", "Zeit abgelaufen")}
+            elif time.time() - t["ts"] < 3 * 86400:  # nach Tagen immer noch unklar: vergessen
+                waiting.append(t)
+                q, sign = mt.bid_ask(t["symbol"]), 1 if t["direction"] == "long" else -1
+                if state == "wartet" and q and sign * ((q[0] if sign > 0 else q[1]) - t["tp"]) >= 0:
+                    self._cancel_limit(t, "TP schon erreicht")
+                elif state == "wartet" and not in_hours(self.switches):
+                    self._cancel_limit(t, "Handelszeit vorbei")
+        self.trades["limit"] = waiting
+
     def _trade_size(self, d: Decision, sl_distance: float) -> tuple[int, float | None, float]:
         """(Martingale-Stufe, Lot oder None, Risiko-Anteil). Über der Verlustgrenze wird nur die Erhöhung gekürzt."""
-        lot, risk, m = self._lot(d.symbol), self.switches["risiko"] / 100, self.switches["martingale"]
+        lot, risk, m = self._lot(d.symbol), self._risk(), self.switches["martingale"]
         step = martingale_step(self.switches, self.trades["closed"], d.symbol, d.streams)
         if not step:
             return 0, lot, risk
@@ -765,6 +958,7 @@ class Bot:
         decision = None if single else self.voting.evaluate(watching, weights, now)
         if decision:
             self._on_decision(decision, now)
+        self._check_limits()
         self._check_closed()
         self._update_shadows()
         self._update_history()
@@ -788,7 +982,11 @@ class Bot:
             self._notify(f"ACHTUNG: Festplatte fast voll, nur noch {disk:.1f} GB frei. Bitte Platz schaffen")
         closed = mt.closed_markets(self.cfg["symbols"])
         weights = self.learner.streams.weights(self.streams)
-        write_json(STATUS_FILE, {"ts": time.time(), "konto": mt.account(), "meldungen": self.messages,
+        ready = [n for n in self.streams if n in self.sharp and n not in self.loading]
+        self.net.measure(len(ready) if len(ready) > 3 and all(self.sharp[n] >= SHARP or n in self.soft for n in ready) else 0)
+        write_json(STATUS_FILE, {"ts": time.time(), "handelszeit": in_hours(self.switches), "limits": len(self.trades["limit"]),
+                                 "internet": self.net.report() | {"offen": len(self.streams), "grenze": self._places(), "warten": len(self.queue)},
+                                 "gestartet": self.started, "konto": mt.account(), "meldungen": self.messages,
                                  "fensterschutz": self.switches["fensterschutz"],
                                  "symbole": self.cfg["watch"]["symbols"], 
                                  "beispiele": {s: e for s in self.cfg["symbols"] if (e := self._example(s))},
@@ -801,6 +999,22 @@ class Bot:
                                  "open_trades": len(self.trades["open"]), "positionen": self._open_positions(),
                                  "signale": self.signals, "platte_frei": round(disk, 1),
                                  "open_shadows": len(self.trades["shadow"])})
+
+    def _time_to_restart(self) -> bool:
+        """Nach der eingestellten Zeit oder bei dauerhaft vollem Speicher frisch starten. Offene Trades behalten SL und TP."""
+        now, hours = time.time(), self.switches["neustart"]
+        tight = free_memory_gb() < MIN_FREE_GB or self._pc_full() == "wartet, Speicher voll"
+        self.low_since = (self.low_since or now) if tight else 0.0
+        why = ("regelmäßiger Neustart" if hours and now - self.started > hours * 3600 else
+               "Speicher voll" if hours and tight and now - self.low_since > LOW_MEMORY_SECONDS and now - self.started > 6 * 3600 else "")
+        if FRESH_FILE.exists():
+            FRESH_FILE.unlink(missing_ok=True)
+            why = "von Hand"
+        if why and not self.restart:
+            self.restart = True
+            self._notify(f"Programm startet frisch ({why}), dauert etwa zwei Minuten")
+            self._write_status()
+        return self.restart
 
     def run(self, minutes: float | None = None) -> None:
         for attempt in range(60):  # kurze Aussetzer von Internet oder MetaTrader abwarten, bis 10 Minuten
@@ -821,7 +1035,7 @@ class Bot:
         self.browser.visible = self.switches["sichtbar"]
         start, errors = time.time(), 0
         try:
-            while not STOP_FILE.exists() and (minutes is None or time.time() - start < minutes * 60):
+            while not STOP_FILE.exists() and not self._time_to_restart() and (minutes is None or time.time() - start < minutes * 60):
                 try:
                     if self._apply_switches():
                         self.next_check = 0.0
@@ -848,6 +1062,8 @@ class Bot:
         except KeyboardInterrupt:
             log.info("Beendet")
         finally:
+            if self.restart:
+                self.browser.restart()  # auch Edge ganz beenden, das gibt den Speicher frei
             self.browser.stop()
             STOP_FILE.unlink(missing_ok=True)
             log.info("Bot beendet, Fenster geschlossen")
@@ -857,8 +1073,13 @@ if __name__ == "__main__":
     mutex = win32event.CreateMutex(None, False, "signalbot_251126")
     if win32api.GetLastError() == winerror.ERROR_ALREADY_EXISTS:
         raise SystemExit("Der Bot läuft schon.")
-    STOP_FILE.unlink(missing_ok=True)
-    win32process.SetPriorityClass(win32api.GetCurrentProcess(), win32process.BELOW_NORMAL_PRIORITY_CLASS)
     ap = argparse.ArgumentParser()
     ap.add_argument("--minuten", type=float, help="nach so vielen Minuten von selbst beenden")
-    Bot(load_config()).run(ap.parse_args().minuten)
+    ap.add_argument("--vom-starter", action="store_true", help="nur für signalbot.starter")
+    args = ap.parse_args()
+    if not args.vom_starter:
+        STOP_FILE.unlink(missing_ok=True)
+    win32process.SetPriorityClass(win32api.GetCurrentProcess(), win32process.BELOW_NORMAL_PRIORITY_CLASS)
+    bot = Bot(load_config())
+    bot.run(args.minuten)
+    raise SystemExit(RESTART_CODE if bot.restart else 0)

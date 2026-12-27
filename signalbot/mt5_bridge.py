@@ -124,6 +124,62 @@ def _filling(info) -> int:
     return mt5.ORDER_FILLING_RETURN
 
 
+def spread_points(symbol: str) -> int:
+    """Spread in Punkten, so wie ihn MetaTrader anzeigt."""
+    info, q = mt5.symbol_info(symbol), bid_ask(symbol)
+    return round((q[1] - q[0]) / info.point) if info and q else 0
+
+
+def touched(symbol: str, seconds: float, direction: str, sl: float, tp: float) -> str:
+    """Hat der Kurs in den letzten Sekunden schon SL oder TP erreicht? "SL", "TP" oder leer."""
+    rates = mt5.copy_rates_from_pos(symbol, mt5.TIMEFRAME_M1, 0, min(int(seconds // 60) + 2, 1500))
+    if rates is None or not len(rates):
+        return ""
+    low, high = float(rates["low"].min()), float(rates["high"].max())
+    if (low <= sl) if direction == "long" else (high >= sl):
+        return "SL"
+    return "TP" if ((high >= tp) if direction == "long" else (low <= tp)) else ""
+
+
+def place_limit(symbol: str, direction: str, price: float, sl: float, tp: float, risk_frac: float, magic: int,
+                comment: str, lot: float | None, minutes: int) -> dict:
+    """Limit-Order mit Ablaufzeit. {"order": Nummer, "volume": v, "price": p, "risk_money": x} oder {"error": ...}."""
+    ensure_demo()
+    info, tick = mt5.symbol_info(symbol), mt5.symbol_info_tick(symbol)
+    if info is None or tick is None:
+        return {"error": f"Symbol {symbol} nicht verfügbar"}
+    price, s = round(price, info.digits), size(symbol, abs(price - sl), risk_frac, lot)
+    if s["volume"] <= 0:
+        return {"error": f"Risiko zu klein für {s['min_lot']} Lot (wären {s['verlust_min_lot']:.2f})"}
+    res = mt5.order_send({
+        "action": mt5.TRADE_ACTION_PENDING, "symbol": symbol, "volume": s["volume"],
+        "type": mt5.ORDER_TYPE_BUY_LIMIT if direction == "long" else mt5.ORDER_TYPE_SELL_LIMIT,
+        "price": price, "sl": round(sl, info.digits), "tp": round(tp, info.digits), "magic": magic, "comment": comment[:31],
+        "type_time": mt5.ORDER_TIME_SPECIFIED, "expiration": int(tick.time + minutes * 60),
+        "type_filling": mt5.ORDER_FILLING_RETURN})
+    if res is None or res.retcode != mt5.TRADE_RETCODE_DONE:
+        return {"error": f"Limit-Order: {getattr(res, 'retcode', None)} {getattr(res, 'comment', mt5.last_error())}"}
+    return {"order": res.order, "volume": s["volume"], "price": price, "risk_money": s["verlust"]}
+
+
+def order_state(ticket: int) -> tuple[str, int, float]:
+    """(wartet | offen | weg | unklar, Positionsnummer, Einstiegskurs) einer Limit-Order."""
+    if mt5.orders_get(ticket=ticket):
+        return "wartet", 0, 0.0
+    done = mt5.history_orders_get(ticket=ticket)
+    if not done:
+        return "unklar", 0, 0.0  # Verlauf noch nicht geladen oder Verbindung weg: später noch einmal fragen
+    if done[0].state != mt5.ORDER_STATE_FILLED:
+        return "weg", 0, 0.0
+    deals = mt5.history_deals_get(position=done[0].position_id) or []
+    entry = next((d.price for d in deals if d.entry == mt5.DEAL_ENTRY_IN), done[0].price_open)
+    return "offen", done[0].position_id, entry
+
+
+def cancel_order(ticket: int) -> None:
+    mt5.order_send({"action": mt5.TRADE_ACTION_REMOVE, "order": ticket})
+
+
 def place_market(symbol: str, direction: str, sl: float, tp: float, risk_frac: float,
                  magic: int, deviation: int, comment: str, lot: float | None = None) -> dict:
     """Gibt {"position": id, "risk_money": x, "volume": v, "price": p} zurück oder {"error": ...}."""

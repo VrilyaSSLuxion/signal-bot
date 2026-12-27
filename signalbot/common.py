@@ -14,14 +14,19 @@ from .levels import clean
 ROOT = Path(__file__).resolve().parent.parent
 STATE_DIR = ROOT / "state"
 STATE_DIR.mkdir(exist_ok=True)
+VERSION = "V2"
+RESTART_CODE = 42            # damit bittet der Bot um einen frischen Neustart
 
 PAUSE_FILE = STATE_DIR / "PAUSED"
 STATUS_FILE = STATE_DIR / "status.json"
 SIGNALS_LOG = STATE_DIR / "signals.jsonl"
 LEARNER_FILE = STATE_DIR / "learner.json"
 TRADES_FILE = STATE_DIR / "trades.json"
+HISTORY_FILE = STATE_DIR / "verlauf_alt.jsonl"   # ältere fertige Einträge des Verlaufs, für die Auswertung
+NET_FILE = STATE_DIR / "netz.json"            # höchste gemessene Geschwindigkeit je Stunde
 SWITCH_FILE = STATE_DIR / "schalter.json"   # vom Bedienfenster geschrieben, gilt vor config.yaml
 STOP_FILE = STATE_DIR / "STOP"
+FRESH_FILE = STATE_DIR / "NEUSTART"          # Knopf im Bedienfenster: Programm samt Streams frisch starten
 RELOAD_FILE = STATE_DIR / "neu_laden.json"   # vom Bedienfenster: [Stream-Nummern] oder ["alle"]
 PREVIEW_DIR = STATE_DIR / "vorschau"         # Miniaturbilder, nur solange das Bedienfenster sie anfordert
 PREVIEW_FILE = STATE_DIR / "vorschau.json"   # {"ts": Anforderung, "gross": Stream-Nummer oder null}

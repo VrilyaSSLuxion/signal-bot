@@ -8,6 +8,8 @@ from .chart_reader import ChartSignal
 
 TF_MINUTES = {"M1": 1, "M5": 5, "M15": 15, "M30": 30, "H1": 60, "H4": 240}
 ORDER = list(TF_MINUTES)
+AWAY = 90   # so viele Sekunden nicht gelesen: ein anderes Signal kann schon in der Zwischenzeit erschienen sein
+BAR = 0.015  # so breit ist eine Kerze höchstens, als Anteil am Chart
 
 
 @dataclass
@@ -50,6 +52,7 @@ class SignalTracker:
         self.forget = forget_seconds
         self.warm_up = 120
         self.state: dict[tuple[str, str], dict] = {}
+        self.late = 0.0  # so alt kann das zuletzt bestätigte Signal höchstens sein, 0 = eben erst erschienen
 
     @staticmethod
     def _same(a: ChartSignal, b: ChartSignal) -> bool:
@@ -78,8 +81,20 @@ class SignalTracker:
         if st is None:
             self.state[key] = {"sig": sig, "seen": now, "pending": None, "born": now}
             return False
-        if self._older(sig, st["sig"]) and not self._same(sig, st["sig"]):
-            if now - st["seen"] > self.forget / 3:  # 5 Minuten nur noch dieses: Ausschnitt geändert, neuer Bestand
+        if (gap := now - st["seen"]) > AWAY:  # Stream war zwischendurch nicht offen
+            st["gap"], st["back"], st["moved"] = gap, now, True
+        signs = sig.kind in ("schild", "pfeil")
+        st["edge"] = max(st.get("edge", 0.0), sig.position) if signs else 0.0
+        if st.get("moved") and signs and not self._same(sig, st["sig"]):
+            # Der Chart ist weitergelaufen. Neu kann nur sein, was fast ganz rechts steht
+            minutes = TF_MINUTES.get(stream.rpartition("|")[2], 1)
+            if sig.position < st["edge"] - (st["gap"] / 60 / minutes + 2) * BAR:
+                st["seen"] = now
+                if now - st["back"] > 300:  # steht dauerhaft so da: Ausschnitt geändert, neuer Bestand
+                    self.state[key] = {"sig": sig, "seen": now, "pending": None, "born": now}
+                return False
+        elif self._older(sig, st["sig"]) and not self._same(sig, st["sig"]):
+            if now - st["seen"] > 300:  # 5 Minuten nur noch dieses: Ausschnitt geändert, neuer Bestand
                 self.state[key] = {"sig": sig, "seen": now, "pending": None, "born": now}
             return False
         st["seen"] = now
@@ -87,17 +102,20 @@ class SignalTracker:
             if sig.entry or sig.kind in ("schild", "pfeil"):
                 st["sig"] = sig  # auch die Lage: Schilder wandern mit dem Chart nach links
             st["pending"] = None
+            st["moved"] = False
             return False
         if sig.kind in ("schild", "pfeil") and now - st["born"] < self.warm_up:
             st["sig"] = sig  # gleich nach dem Öffnen: das neueste Schild wurde beim ersten Lesen nur übersehen
             return False
         if st["pending"] is None or not self._same(sig, st["pending"]):
             st["pending"] = sig
+            st["late"] = st["gap"] if "back" in st and now - st["back"] < AWAY else 0.0
             return False
         for k in ("entry", "sl", "tp"):  # beim zweiten Lesen verpasste Werte vom ersten übernehmen
             if getattr(sig, k) is None:
                 setattr(sig, k, getattr(st["pending"], k))
-        st["sig"], st["pending"] = sig, None
+        st["sig"], st["pending"], st["moved"] = sig, None, False
+        self.late = st["late"]
         return True
 
 

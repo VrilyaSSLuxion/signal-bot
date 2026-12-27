@@ -6,6 +6,7 @@ import time
 import tkinter as tk
 import webbrowser
 
+from . import auswertung as stats
 from .common import PREVIEW_DIR, RELOAD_FILE, STATUS_FILE, read_json, write_json
 from .levels import DEFAULTS, coin, fmt as price
 from .pool import all_streams, save_streams
@@ -118,13 +119,13 @@ class Views:
     def reload(self, numbers: list[int]) -> None:
         if numbers := sorted(set(numbers)):
             write_json(RELOAD_FILE, numbers)
-        self.tool_note.config(text="Wird neu geladen: Nr. " + ", ".join(map(str, numbers)) if numbers else "Kein Stream mit Problem", fg=AMBER)
+        self.tool_note.config(text=("Lädt neu: Nr. " + ", ".join(map(str, numbers)) if len(numbers) < 4 else f"{len(numbers)} laden neu") if numbers else "Kein Stream mit Problem", fg=AMBER)
 
     def reload_selected(self) -> None:
         if ids := self.table.selected_ids():
             self.reload([ids[0][0]])
         else:
-            self.tool_note.config(text="Bitte zuerst eine Zeile in der Tabelle anklicken", fg=AMBER)
+            self.tool_note.config(text="Erst Zeile anklicken", fg=AMBER)
 
     def reload_problems(self) -> None:
         self.reload([r["id"][0] for r in self.table.rows if r["id"] and any(p in r["z"]["stand"][0] for p in PROBLEMS)])
@@ -147,7 +148,7 @@ class Views:
     def pause_stream(self, nr: int) -> None:
         save_streams([{**x, "aktiv": False} if x["nr"] == nr else x for x in all_streams()])
         self.fill_pool()
-        self.tool_note.config(text=f"Stream {nr} pausiert. Wieder an: Reiter „Streams“, Haken „benutzen“", fg=AMBER)
+        self.tool_note.config(text=f"Stream {nr} pausiert. Wieder an: Reiter „Auswertung“ oder Haken „benutzen“", fg=AMBER)
 
     def stream_menu(self, row_id: tuple) -> list:
         nr = row_id[0]
@@ -246,64 +247,196 @@ class Views:
             self.tile_titles[key].config(text=title + about)
         today = f["heute"] or 0.0
         base = k.get("guthaben", 0) - (self.facts(d, rows, None)["heute"] or 0.0)  # Kontostand heute früh
-        self.tiles["heute"].config(text=f"{today:+.2f}" + (f"  ({100 * today / base:+.2f} %)" if base else ""), fg=money(today)[1])
-        self.tiles["floating"].config(text=f"{f['floating'] or 0:+.2f}", fg=money(f["floating"] or 0.0)[1])
+        self.tiles["heute"].config(text=f"{today:+.2f} USD" + (f"  ({100 * today / base:+.2f} %)" if base else ""), fg=money(today)[1])
+        self.tiles["floating"].config(text=f"{f['floating'] or 0:+.2f} USD", fg=money(f["floating"] or 0.0)[1])
         self.tiles["trades"].config(text=f"{f['offen']}  ({f['lot']:g} Lot)" if f["offen"] else "0")
         text, color, _ = last_trade(f["letzter"], not self.market)
         self.tiles["letzter"].config(text=text, fg=color)
-        if self.market:
-            self.tiles["long"].config(text=f"▲ {f['up']}   ▼ {f['down']}", fg=GREEN if f["up"] > f["down"] else RED if f["down"] > f["up"] else TEXT)
-        else:  # verschiedene Märkte nicht zusammenzählen
-            self.tiles["long"].config(text="Markt anklicken", fg=DIM)
+        self.tiles["long"].config(text=f"▲ {f['up']}", fg=GREEN)
+        self.short_label.config(text=f"▼ {f['down']}", fg=RED)
         for sym, b in self.chips.items():
             b.config(bg=BLUE if sym == self.market else LINE)
 
-    # ---------- Reiter "Gewinn pro Tag" ----------
-    def _profit_tab(self, tabs) -> None:
+    # ---------- Reiter "Historie" ----------
+    def _bar(self, page) -> tk.Frame:
+        bar = tk.Frame(page, bg=CARD, pady=3)
+        bar.pack(fill="x")
+        return bar
+
+    def _choices(self, bar, names: dict, cmd, side="left") -> dict:
+        """Reihe von Knöpfen, von denen einer gewählt ist: {Schlüssel: Knopf}."""
+        out, box = {}, tk.Frame(bar, bg=CARD)
+        box.pack(side=side, padx=6)
+        for key, title in names.items():
+            out[key] = b = self._button(box, title, lambda k=key: cmd(k), LINE)
+            b.config(font=(FONT, 9, "bold"), padx=10, pady=1)
+            b.pack(side="left", padx=(0, 4))
+        return out
+
+    @staticmethod
+    def _mark(buttons: dict, chosen) -> None:
+        for key, b in buttons.items():
+            b.config(bg=BLUE if key == chosen else LINE)
+
+    def _history_tab(self, tabs) -> None:
         page = tk.Frame(tabs, bg=CARD)
-        tabs.add(page, text="Gewinn pro Tag")
-        self.days = Table(page, [("tag", "Tag", 80, 0), ("n", "Trades", 65, 0), ("gut", "Gewonnen", 85, 0), ("schlecht", "Verloren", 80, 0)]
-                          + [(x, NAMES[x].split(" ")[0], 85, 1) for x in SYMBOLS] + [("gesamt", "Gesamt", 95, 1), ("prozent", "Vom Konto", 90, 0)],
-                          row_height=24, bold=("tag", "gesamt"))
-        self.by_stream = Table(page, [("nr", "Nr.", 45, 0), ("name", "Stream", 260, 3), ("n", "Trades", 70, 0), ("gut", "Gewonnen", 90, 0),
-                                      ("quote", "Quote", 70, 0), ("heute", "Heute", 95, 1), ("gesamt", "Insgesamt", 95, 1)],
+        tabs.add(page, text="Historie")
+        bar = self._bar(page)
+        self.span, self.period, self.detail = "tag", None, "streams"
+        self.span_buttons = self._choices(bar, {"tag": "Tage", "woche": "Wochen", "monat": "Monate"}, self.choose_span)
+        self.period_note = tk.Label(bar, bg=CARD, fg=DIM, font=(FONT, 9))
+        self.period_note.pack(side="left", padx=8)
+        self.detail_buttons = self._choices(bar, {"streams": "Nach Stream", "trades": "Einzelne Trades"}, self.choose_detail, "right")
+        self.periods = Table(page, [("zeit", "Zeitraum", 125, 0), ("n", "Trades", 60, 0), ("gut", "Gewonnen", 80, 0), ("schlecht", "Verloren", 75, 0),
+                                    ("quote", "Quote", 60, 0), ("gesamt", "Ergebnis", 95, 1), ("prozent", "Vom Konto", 80, 0),
+                                    ("bester", "Bester Stream", 150, 2)], on_click=lambda i, _: self.choose_period(i), row_height=24,
+                             bold=("zeit", "gesamt"))
+        self.by_stream = Table(page, [("nr", "Nr.", 45, 0), ("name", "Stream", 210, 3), ("n", "Trades", 60, 0), ("gut", "Gewonnen", 80, 0),
+                                      ("schlecht", "Verloren", 75, 0), ("quote", "Quote", 60, 0), ("gesamt", "Ergebnis", 95, 1)],
                                sort=("gesamt", True), row_height=24, bold=("name", "gesamt"))
-        self.days.place(relx=0, rely=0, relwidth=1, relheight=0.38)
-        self.by_stream.place(relx=0, rely=0.4, relwidth=1, relheight=0.6)
+        self.by_trade = Table(page, [("zu", "Geschlossen", 100, 0), ("nr", "Nr.", 45, 0), ("name", "Stream", 180, 3), ("markt", "Markt", 60, 0),
+                                     ("signal", "Signal", 75, 0), ("lot", "Lot", 60, 0), ("grund", "Ende", 80, 0), ("gesamt", "Ergebnis", 95, 1)],
+                              row_height=24, bold=("name", "gesamt"))
+        self.periods.pack(side="left", fill="both", expand=True)
+
+    def choose_span(self, span: str) -> None:
+        self.span, self.period = span, None
+        self.show_profit()
+
+    def choose_period(self, key: str) -> None:
+        self.period = None if self.period == key else key  # noch einmal klicken: wieder alle
+        self.show_profit()
+
+    def choose_detail(self, what: str) -> None:
+        self.detail = what
+        self.show_profit()
+
+    @staticmethod
+    def _sum_cells(xs: list[dict]) -> dict:
+        r = stats.summary([x["pnl"] for x in xs])
+        return {"n": (str(r["n"]), TEXT, r["n"]), "gut": (str(r["gut"]), GREEN, r["gut"]), "schlecht": (str(r["schlecht"]), RED, r["schlecht"]),
+                "quote": (f"{r['quote']:.0f} %", TEXT, r["quote"]) if r["n"] else ("–", DIM, None), "gesamt": money(r["summe"])}
 
     def show_profit(self) -> None:
-        """Eine Zeile je Tag, darunter eine je Stream."""
-        everything, days, names = {}, {}, {}
-        for x in self.trades.get("closed", []):
-            day = time.strftime("%Y%m%d", time.localtime(x["closed_ts"]))
-            everything[day] = everything.get(day, 0.0) + x["pnl"]
-            if self.market in (None, x["symbol"]):
-                days.setdefault(day, []).append(x)
-                names.setdefault(" + ".join(x["streams"]), []).append(x)
+        """Links ein Zeitraum je Zeile, rechts die Streams oder Trades des angeklickten Zeitraums."""
+        done = [x for x in self.trades.get("closed", []) if self.market in (None, x["symbol"])]
+        everything = stats.by_period(self.trades.get("closed", []), self.span)
+        groups = stats.by_period(done, self.span)
         rows, balance = [], read_json(STATUS_FILE, {}).get("konto", {}).get("guthaben", 0)
-        for day in sorted(everything, reverse=True):
-            balance -= everything[day]  # Kontostand vor diesem Tag, soweit er vom Bot kommt
-            if day not in days:
+        for key in sorted(everything, reverse=True):
+            balance -= sum(x["pnl"] for x in everything[key])  # Kontostand davor, soweit er vom Bot kommt
+            if key not in groups:
                 continue
-            xs = [x["pnl"] for x in days[day]]
-            won, lost = sum(v > 0 for v in xs), sum(v < 0 for v in xs)
-            z = {"tag": (f"{day[6:]}.{day[4:6]}.", TEXT, int(day)), "n": (str(len(xs)), TEXT, len(xs)), "gut": (str(won), GREEN, won),
-                 "schlecht": (str(lost), RED, lost), "gesamt": money(sum(xs)),
-                 "prozent": (f"{100 * sum(xs) / balance:+.2f} %", money(sum(xs))[1], sum(xs) / balance) if balance > 0 else ("–", DIM, None)}
-            for sym in SYMBOLS:
-                part = [x["pnl"] for x in days[day] if x["symbol"] == sym]
-                z[sym] = money(sum(part) if part else None)
-            rows.append({"id": day, "z": z})
-        self.days.set_rows(rows)
-        numbers, rows = {x["name"]: x["nr"] for x in all_streams()}, []
-        for name, xs in names.items():
-            won, today = sum(x["pnl"] > 0 for x in xs), [x["pnl"] for x in xs if is_today(x["closed_ts"])]
-            nr = numbers.get(name)
-            rows.append({"id": name, "z": {
-                "nr": (str(nr or "–"), TEXT, nr), "name": (name, TEXT), "n": (str(len(xs)), TEXT, len(xs)), "gut": (str(won), GREEN, won),
-                "quote": (f"{100 * won / len(xs):.0f} %", TEXT, won / len(xs)), "heute": money(sum(today) if today else None),
-                "gesamt": money(sum(x["pnl"] for x in xs))}})
-        self.by_stream.set_rows(rows)
+            xs = groups[key]
+            total, best = sum(x["pnl"] for x in xs), max(stats.by_stream(xs).items(), key=lambda g: sum(x["pnl"] for x in g[1]))
+            top = sum(x["pnl"] for x in best[1])
+            rows.append({"id": key, "z": self._sum_cells(xs) | {
+                "zeit": (stats.period_name(key, self.span), TEXT, key),
+                "prozent": (f"{100 * total / balance:+.2f} %", money(total)[1], total / balance) if balance > 0 else ("–", DIM, None),
+                "bester": (f"{best[0]}  {top:+.2f}", GREEN, top) if top > 0 else ("keiner im Plus", DIM, top)}})
+        self.periods.selected = self.period
+        self.periods.rows = []  # Markierung neu zeichnen
+        self.periods.set_rows(rows)
+        chosen = groups.get(self.period, []) if self.period else done
+        name = stats.period_name(self.period, self.span) if self.period else "alle Tage zusammen (Zeitraum anklicken)"
+        self.period_note.config(text=f"Rechts: {name}" + (f", nur {NAMES[self.market]}" if self.market else ""))
+        self._mark(self.span_buttons, self.span)
+        self._mark(self.detail_buttons, self.detail)
+        shown, hidden = (self.by_stream, self.by_trade) if self.detail == "streams" else (self.by_trade, self.by_stream)
+        hidden.pack_forget()
+        shown.pack(side="left", fill="both", expand=True, padx=(8, 0))
+        numbers = {x["name"]: x["nr"] for x in all_streams()}
+        self.by_stream.set_rows([{"id": n, "z": self._sum_cells(xs) | {"nr": (str(numbers.get(n) or "–"), TEXT, numbers.get(n)), "name": (n, TEXT)}}
+                                 for n, xs in stats.by_stream(chosen).items()])
+        ends = {e.get("position"): e["status"] for e in self.trades.get("verlauf", []) if e.get("position")}
+        self.by_trade.set_rows([self._closed_row(x, numbers, ends) for x in sorted(chosen, key=lambda x: -x["closed_ts"])[:500]])
+        self.show_times()
+
+    @staticmethod
+    def _closed_row(x: dict, numbers: dict, ends: dict) -> dict:
+        long_, name = x["direction"] == "long", " + ".join(x["streams"])
+        return {"id": x["position"], "z": {
+            "zu": (time.strftime("%d.%m. %H:%M", time.localtime(x["closed_ts"])), TEXT, x["closed_ts"]),
+            "nr": (str(numbers.get(name) or "–"), TEXT, numbers.get(name)), "name": (name, TEXT), "markt": (coin(x["symbol"]), TEXT),
+            "signal": ("▲ Long" if long_ else "▼ Short", GREEN if long_ else RED), "lot": (f"{x['volume']:g}", TEXT, x["volume"]),
+            "grund": (ends.get(x["position"], "–"), DIM), "gesamt": money(x["pnl"])}}
+
+    # ---------- Reiter "Beste Handelszeiten" ----------
+    def _times_tab(self, tabs) -> None:
+        page = tk.Frame(tabs, bg=CARD)
+        tabs.add(page, text="Beste Handelszeiten")
+        bar = self._bar(page)
+        self.clock_mode = "stunde"
+        self.clock_buttons = self._choices(bar, {"stunde": "Uhrzeit", "wochentag": "Wochentag"}, self.choose_clock)
+        self.clock_note = tk.Label(bar, bg=CARD, fg=DIM, font=(FONT, 9))
+        self.clock_note.pack(side="left", padx=8)
+        self.times = Table(page, [("zeit", "Einstieg", 120, 0), ("n", "Demo-Trades", 100, 0), ("gut", "Gewonnen", 85, 0), ("schlecht", "Verloren", 80, 0),
+                                  ("quote", "Quote", 65, 0), ("gesamt", "Ergebnis USD", 110, 1), ("pn", "Papier-Signale", 110, 0),
+                                  ("pquote", "Quote Papier", 100, 0), ("pr", "Papier im Schnitt", 125, 1)], row_height=24, bold=("zeit", "gesamt"))
+        self.times.pack(fill="both", expand=True)
+
+    def choose_clock(self, mode: str) -> None:
+        self.clock_mode = mode
+        self.show_times()
+
+    def show_times(self) -> None:
+        def mine(items):
+            return [x for x in items if self.market in (None, x["symbol"])]
+        demo = stats.by_clock(mine(self.trades.get("closed", [])), self.clock_mode)
+        paper = stats.by_clock(mine(stats.paper(self.trades)), self.clock_mode)
+        rows = []
+        for key in sorted(set(demo) | set(paper)):
+            p = stats.summary([e["R"] for e in paper.get(key, [])])
+            rows.append({"id": key, "z": self._sum_cells(demo.get(key, [])) | {
+                "zeit": (stats.clock_name(key, self.clock_mode), TEXT, key), "pn": (str(p["n"] or "–"), TEXT, p["n"]),
+                "pquote": (f"{p['quote']:.0f} %", TEXT, p["quote"]) if p["n"] else ("–", DIM, None),
+                "pr": (f"{p['summe'] / p['n']:+.2f} R", money(p["summe"])[1], p["summe"] / p["n"]) if p["n"] else ("–", DIM, None)}})
+        self.times.set_rows(rows)
+        self._mark(self.clock_buttons, self.clock_mode)
+        days = len(stats.by_period(self.trades.get("closed", []), "tag"))
+        self.clock_note.config(text=f"Bisher Daten von {days} Tagen. Aussagekräftig wird es ab etwa 30 Trades je Zeile." if days < 30 else
+                               "Unter etwa 30 Trades je Zeile ist das Ergebnis noch Zufall.")
+
+    # ---------- Reiter "Auswertung" ----------
+    def _rating_tab(self, tabs) -> None:
+        self.rating_page = page = tk.Frame(tabs, bg=CARD)
+        tabs.add(page, text="Auswertung")
+        self.rating_note = tk.Label(page, bg=CARD, fg=DIM, font=(FONT, 9), anchor="w", text=(
+            "„Handeln“ und „Beobachten“ anklicken schaltet um.  Handeln AUS = der Stream wird weiter gemessen, aber nur auf Papier.  "
+            "Beobachten AUS = er wird gar nicht mehr geöffnet.  Rot = mindestens 3 Verlusttage in Folge."))
+        self.rating_note.pack(fill="x", padx=8, pady=(4, 2))
+        self.rating = Table(page, [("nr", "Nr.", 45, 0), ("name", "Stream", 210, 3), ("handeln", "Handeln", 75, 0), ("an", "Beobachten", 90, 0),
+                                   ("n", "Trades", 60, 0), ("quote", "Quote", 60, 0), ("heute", "Heute", 80, 1), ("tage", "Letzte 5 Tage (heute rechts)", 290, 2),
+                                   ("folge", "Verlusttage", 90, 0), ("gesamt", "Insgesamt", 95, 1), ("pquote", "Papier-Quote", 110, 0),
+                                   ("pr", "Papier", 80, 0)], on_click=self.click_rating, sort=("gesamt", True), row_height=22,
+                            bold=("name", "gesamt", "handeln", "an"))
+        self.rating.pack(fill="both", expand=True)
+
+    def click_rating(self, nr: int, col: str) -> None:
+        key = {"handeln": "handeln", "an": "aktiv"}.get(col)
+        if key:
+            save_streams([{**x, key: not x.get(key, True)} if x["nr"] == nr else x for x in all_streams()])
+            self.fill_pool()
+            self.show_rating()
+
+    def show_rating(self) -> None:
+        closed, paper = self.trades.get("closed", []), stats.paper(self.trades)
+        rows = []
+        for x in all_streams():
+            mine = [t for t in closed if x["name"] in t["streams"]]
+            p = stats.summary([e["R"] for e in paper if x["name"] in e["streams"]])
+            days, streak = stats.last_days(mine, 5), stats.losing_days(mine)
+            on, trade, ea = x.get("aktiv", True), x.get("handeln", True), x.get("kategorie") == "ea"
+            z = self._sum_cells(mine) if mine else {k: ("–", DIM, None) for k in ("n", "quote", "gesamt")}
+            rows.append({"id": x["nr"], "z": z | {
+                "nr": (str(x["nr"]), TEXT, x["nr"]), "name": (("EA: " if ea else "") + x["name"], RED if streak >= 3 else TEXT if on else DIM),
+                "handeln": ("AN" if trade else "AUS", GREEN if trade else RED), "an": ("AN" if on else "AUS", GREEN if on else RED),
+                "heute": money(days[-1]), "tage": ("   ".join("–" if d is None else f"{d:+.0f}" for d in days),
+                                                   money(sum(d or 0 for d in days))[1], sum(d or 0 for d in days)),
+                "folge": (str(streak or "–"), RED if streak >= 3 else TEXT, streak),
+                "pquote": (f"{p['quote']:.0f} % von {p['n']}", TEXT, p["quote"]) if p["n"] else ("–", DIM, None),
+                "pr": (f"{p['summe']:+.1f} R", money(p["summe"])[1], p["summe"]) if p["n"] else ("–", DIM, None)}})
+        self.rating.set_rows(rows)
 
     # ---------- Reiter "Trades und Signale", "Einzelne Streams" ----------
     def show_history(self, floating: dict[int, float]) -> None:
@@ -316,7 +449,11 @@ class Views:
         def clock(ts):
             return time.strftime("%d.%m. %H:%M", time.localtime(ts)) if ts else "–"
         value = e.get("geld", e.get("R", 0))
-        if e["status"] != "läuft":
+        if e["status"] == "ausgelassen":
+            result = ("kein Trade", DIM)
+        elif e["status"] == "wartet":
+            result = ("Limit-Order wartet", AMBER)
+        elif e["status"] != "läuft":
             amount = f"{e['geld']:+.2f} USD" if "geld" in e else f"{e.get('R', 0):+.1f} R"
             mark = {"TP": "✔ TP", "SL": "✖ SL"}.get(e["status"], e["status"])
             result = (f"{mark}  {amount}", GREEN if value > 0 else RED if value < 0 else DIM, value)
@@ -327,10 +464,10 @@ class Views:
         else:
             result = ("läuft", AMBER)
         if e["demo"]:
-            kind = f"Demo {e['lot']:g} Lot" + (f", Stufe {e['stufe']}" if e.get("stufe") else "")
+            kind = f"{'Limit' if e.get('order') else 'Demo'} {e['lot']:g} Lot" + (f", Stufe {e['stufe']}" if e.get("stufe") else "")
         else:
             why = e.get("hinweis", "")
-            kind = "Papier: " + (re.sub(r"Spread zu groß \((\d+ %).*", r"Spread \1 vom SL", why) if why else "nur messen")
+            kind = f"Limit {e['lot']:g} Lot" if e["status"] == "wartet" else ("" if e["status"] == "ausgelassen" else "Papier: ") + (re.sub(r"Spread zu groß \((\d+ %).*", r"Spread \1 vom SL", why) if why else "nur messen")
         long_, risk = e["richtung"] == "long", abs(e["entry"] - e["sl"])
         ratio = abs(e["tp"] - e["entry"]) / risk if risk else None
         return {"id": e.get("id", 0), "z": {

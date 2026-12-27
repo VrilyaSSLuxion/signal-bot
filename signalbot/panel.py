@@ -14,9 +14,9 @@ import win32event
 import win32gui
 import winerror
 
-from .common import ROOT, STATE_DIR, STATUS_FILE, STOP_FILE, TRADES_FILE, load_config, load_switches, read_json, write_json
-from .common import PREVIEW_DIR, PREVIEW_FILE, RELOAD_FILE, SWITCH_FILE
-from .levels import LIMITS, TIMEFRAMES, coin, fmt as price
+from .common import ROOT, VERSION, STATE_DIR, STATUS_FILE, STOP_FILE, TRADES_FILE, load_config, load_switches, read_json, write_json
+from .common import FRESH_FILE, PREVIEW_DIR, PREVIEW_FILE, RELOAD_FILE, SWITCH_FILE
+from .levels import LIMITS, TIMEFRAMES, clock, coin, fmt as price
 from .pool import POOL_FILE, all_streams, check, clean_url, next_nr, save_streams
 from .table import Table
 from .views import EA_TITLE, HISTORY, MARKET_COLUMNS, NAMES, STREAM_COLUMNS, SYMBOLS, Views
@@ -26,6 +26,8 @@ PYTHON = str(ROOT / ".venv" / "Scripts" / "python.exe")
 NO_WINDOW = subprocess.CREATE_NO_WINDOW
 LAYOUT_FILE = STATE_DIR / "fenster.json"  # welche Bereiche zugeklappt sind
 SETTINGS_HEIGHT = 236
+TITLE = f"Signal-Bot {VERSION}"
+WHOLE = {"atr.periode", "magic", "max_trades", "max_spread", "martingale.stufen", "neustart", "max_offen", "stall", "nachholen", "limit_min"}
 
 
 BG, CARD, LINE, TEXT, DIM = "#12161f", "#1b2130", "#36415a", "#e8ecf4", "#8b96ab"
@@ -36,7 +38,7 @@ FONT = "Segoe UI"
 MODES = {"Genau vom Stream, sonst Bot": "stream", "Bot lernt selbst (ATR)": "bot", "Meine ATR-Werte": "atr", "Meine Prozent-Werte": "prozent",
          "Streams: Mitte": "mitte", "Streams: eng": "eng", "Streams: weit": "weit"}
 TP_RULES = {"so wie oben gewählt": "stream", "fest 1 : x": "fest", "mindestens 1 : x": "mindestens"}
-SIZES = {"Risiko in % vom Konto": "risiko", "Feste Lotgröße": "lot"}
+SIZES = {"Festes Risiko in USD": "usd", "Risiko in % vom Konto": "risiko", "Feste Lotgröße": "lot"}
 
 def is_ea(stream: dict) -> bool:
     return stream.get("kategorie") == "ea"
@@ -52,6 +54,8 @@ class Panel(Views):
         self.last_signal = time.time()
         self.popups: list[tk.Toplevel] = []
         self.market: str | None = None  # gewählter Markt, None = alle
+        self.kind: str | None = None    # None = alle Streams, "signal" oder "ea"
+        self.before_big: set | None = None
         self.trades: dict = {}
         self.history_stamp = 0.0
         self.ea_nr: set[int] = set()
@@ -60,7 +64,7 @@ class Panel(Views):
         self.shown: list | None = None
         self.pending: str | None = None
         self.root = r = tk.Tk()
-        r.title("Signal-Bot")
+        r.title(TITLE)
         r.configure(bg=BG)
         r.geometry(f"1560x{min(r.winfo_screenheight() - 165, 960)}+20+5")
         r.minsize(1500, 740)
@@ -84,14 +88,19 @@ class Panel(Views):
         tiles.pack(fill="x", padx=12, pady=6)
         self.tiles, self.tile_titles = {}, {}
         for key, title in (("konto", "Demo-Konto"), ("heute", "Gewinn heute"), ("floating", "Floating"), ("trades", "Offene Trades"),
-                           ("long", "Long / Short"), ("streams", "Livestreams"), ("letzter", "Letzter Trade"),
+                           ("long", "Long / Short"), ("streams", "Livestreams"), ("netz", "Internet der Streams"), ("letzter", "Letzter Trade"),
                            ("signal", "Letztes Signal (anklicken)")):
             c = tk.Frame(tiles, bg=CARD, padx=11, pady=3, highlightthickness=2, highlightbackground=EDGE)
             c.pack(side="left", fill="both", expand=True, padx=4)
             self.tile_titles[key] = tk.Label(c, text=title, bg=CARD, fg=DIM, font=(FONT, 9))
             self.tile_titles[key].pack(anchor="w")
-            self.tiles[key] = tk.Label(c, text="–", bg=CARD, fg=TEXT, font=(FONT, 12, "bold"))
-            self.tiles[key].pack(anchor="w")
+            row = tk.Frame(c, bg=CARD)
+            row.pack(anchor="w")
+            self.tiles[key] = tk.Label(row, text="–", bg=CARD, fg=TEXT, font=(FONT, 12, "bold"))
+            self.tiles[key].pack(side="left")
+            if key == "long":  # Long grün und Short rot, deshalb zwei Felder
+                self.short_label = tk.Label(row, bg=CARD, fg=RED, font=(FONT, 12, "bold"))
+                self.short_label.pack(side="left", padx=(8, 0))
         self.tiles["signal"].config(cursor="hand2")
         self.tiles["signal"].bind("<Button-1>", lambda _: self.view_last_signal())
 
@@ -117,10 +126,13 @@ class Panel(Views):
             return b
         for sym in [None, *SYMBOLS]:
             self.chips[sym] = small(coin(sym) if sym else "Alle", lambda x=sym: self.choose_market(x), LINE, side="left", padx=(0, 5))
+        self.kind_buttons = self._choices(tools, {None: "Alle Arten", "signal": "Signal-Streams", "ea": "EA-Bots"}, self.choose_kind)
+        for b in (tools.winfo_children()[-1], ):
+            b.config(bg=HEAD)
         small("↻  Alle mit Problem neu laden", self.reload_problems, BLUE, side="right", padx=(5, 0))
         small("↻  Markierten neu laden", self.reload_selected, BLUE, side="right", padx=(5, 0))
         self.tool_note = tk.Label(tools, bg=HEAD, fg=DIM, font=(FONT, 9),
-                                  text="Überschrift anklicken sortiert, Rechtsklick auf eine Zeile öffnet das Menü")
+                                  text="Rechtsklick = Menü")
         self.tool_note.pack(side="left", padx=10)
         self.table = Table(body, STREAM_COLUMNS, on_click=self.click_stream, on_double=lambda i: self.view(i[0]), menu=self.stream_menu,
                            row_height=24, bold=("name", "signal"))
@@ -135,7 +147,9 @@ class Panel(Views):
         tabs.add(page, text="Einstellungen")
         self._settings(page, s)
         self._markets_tab(tabs, s)
+        self._times_and_net(tabs, s)
         self._streams_tab(tabs)
+        self._rating_tab(tabs)
         self._preview_tab(tabs)
         page = tk.Frame(tabs, bg=CARD, padx=10, pady=8)
         tabs.add(page, text="Hinweise")
@@ -152,7 +166,8 @@ class Panel(Views):
                                           on_double=lambda i, k=key: self.click_trade(k, i), menu=lambda i, k=key: self.trade_menu(k, i),
                                           row_height=24, bold=("status",))
             trades.add(t, text=title)
-        self._profit_tab(trades)
+        self._history_tab(trades)
+        self._times_tab(trades)
         self.save()
         self.tick()
 
@@ -167,12 +182,28 @@ class Panel(Views):
         name = tk.Label(head, bg=HEAD, fg=TEXT, font=(FONT, 10, "bold"), cursor="hand2", width=24, anchor="w")
         name.pack(side="left")
         tools = tk.Frame(head, bg=HEAD)
+        big = tk.Label(head, bg=HEAD, fg=BLUE, font=(FONT, 9, "bold"), cursor="hand2", text="groß")
+        big.pack(side="right", padx=6)
+        big.bind("<Button-1>", lambda _: self.only(key))
         tools.pack(side="left", fill="x", expand=True)
         body = tk.Frame(outer, bg=CARD)
-        self.sections[key] = {"titel": title, "name": name, "inhalt": body, "zeile": n, "grow": grow}
+        self.sections[key] = {"titel": title, "name": name, "inhalt": body, "zeile": n, "grow": grow, "gross": big}
         name.bind("<Button-1>", lambda _: self.fold(key, key not in self.folded))
         self.fold(key, key in self.folded, store=False)
         return body, tools
+
+    def only(self, key: str) -> None:
+        """Diesen Bereich allein über das ganze Fenster zeigen, noch einmal klicken: zurück."""
+        if self.before_big is None:
+            self.before_big = set(self.folded)
+            wanted = set(self.sections) - {key}
+        else:
+            wanted, self.before_big = self.before_big, None
+        for k in self.sections:
+            self.fold(k, k in wanted, store=False)
+        for k, x in self.sections.items():
+            x["gross"].config(text="zurück" if self.before_big is not None and k == key else "groß")
+        self.area.rowconfigure(self.sections["einstellungen"]["zeile"], weight=int(self.before_big is not None and key == "einstellungen"))
 
     def fold(self, key: str, closed: bool, store: bool = True) -> None:
         x = self.sections[key]
@@ -183,6 +214,10 @@ class Panel(Views):
         else:
             x["inhalt"].pack(fill="both", expand=True)
         self.area.rowconfigure(x["zeile"], weight=1 if x["grow"] and not closed else 0)
+        if store and self.before_big is not None:  # von Hand umgestellt: „zurück“ gibt es dann nicht mehr
+            self.before_big = None
+            for y in self.sections.values():
+                y["gross"].config(text="groß")
         if store and key == "einstellungen":  # beides offen ist zu eng: Märkte machen solange Platz
             if not closed and "maerkte" not in self.folded:
                 self.markets_back = True
@@ -344,6 +379,8 @@ class Panel(Views):
         same = next((x for x in streams if channel and x.get("kanal") == channel), None)
         entry = {"nr": nr, **new, "kanal": channel or (old or {}).get("kanal", ""),
                  "betreiber": same["betreiber"] if same else (channel or new["name"]).lower()}
+        if old and "handeln" in old:
+            entry["handeln"] = old["handeln"]
         if old and (old["url"] == new["url"] or (channel and old.get("kanal") == channel)):
             entry["betreiber"] = old["betreiber"]
             if old["charts"] == new["charts"]:  # gleicher Bildaufbau: Leseeinstellungen behalten
@@ -434,8 +471,9 @@ class Panel(Views):
         tabs.add(page, text="Märkte und Lot")
         tk.Label(page, bg=CARD, fg=DIM, font=(FONT, 9), justify="left", anchor="w", wraplength=1400, text=(
             "1 Lot ist bei jedem Coin verschieden groß. Deshalb hat jeder Markt seine eigene Lotgröße. "
-            "Sie gilt, wenn bei den Einstellungen „Feste Lotgröße“ gewählt ist.")).grid(row=0, column=0, columnspan=7, sticky="w", pady=(0, 2))
-        for c, t in enumerate(("Markt", "Lot", "Kurs", "Wert der Position", "Verlust beim SL", "Spread", "Spread vom SL")):
+            "Sie gilt nur bei „Feste Lotgröße“, sonst rechnet der Bot die Lot aus dem Risiko und dem SL-Abstand aus. "
+            "Höchster Spread in Punkten wie in MetaTrader, 0 = aus.")).grid(row=0, column=0, columnspan=9, sticky="w", pady=(0, 2))
+        for c, t in enumerate(("Markt", "Lot", "Kurs", "Wert der Position", "Verlust beim SL", "Spread vom SL", "Nächster Trade", "Spread jetzt", "Höchster Spread")):
             tk.Label(page, text=t, bg=HEAD, fg=DIM, font=(FONT, 9, "bold"), padx=8, pady=4, anchor="w").grid(
                 row=1, column=c, sticky="ew", padx=(0, 1))
         self.market_rows = {}
@@ -446,7 +484,10 @@ class Panel(Views):
             cell.grid(row=i, column=1, sticky="w")
             self._entry(cell, f"lot.{sym}", s["lots"][sym])
             self.market_rows[sym] = []
-            for c in range(2, 7):
+            cell = tk.Frame(page, bg=CARD)
+            cell.grid(row=i, column=8, sticky="w")
+            self._entry(cell, f"spread.{sym}", s["spreads"][sym], "", "Punkte")
+            for c in range(2, 8):
                 lab = tk.Label(page, bg=CARD, fg=TEXT, font=(FONT, 10), padx=8, anchor="w")
                 lab.grid(row=i, column=c, sticky="ew")
                 self.market_rows[sym].append(lab)
@@ -456,15 +497,17 @@ class Panel(Views):
             b = d.get("beispiele", {}).get(sym)
             closed = sym in d.get("markt_zu", [])
             if not b:
-                texts = ["–"] * 5
+                texts = ["–"] * 6
             else:
                 share = 100 * b["spread"] / b["sl_abstand"] if b["sl_abstand"] else 0
                 texts = [price(b["kurs"]) + (" (zu)" if closed else ""), f"{b['wert']:,.0f} USD".replace(",", " "),
-                         f"{b['verlust']:.2f} USD", price(b["spread"]), f"{share:.0f} %"]
+                         f"{b['verlust']:.2f} USD", f"{share:.0f} %", f"{b['volume']:g} Lot", f"{b.get('punkte', 0)} Punkte"]
             for lab, t in zip(labels, texts):
                 lab.config(text=t, fg=DIM if closed else TEXT)
             if b and not closed:
-                labels[4].config(fg=RED if share > 50 else AMBER if share > 25 else GREEN)
+                labels[3].config(fg=RED if share > 50 else AMBER if share > 25 else GREEN)
+                most = self.entries[f"spread.{sym}"].get().strip()
+                labels[5].config(fg=RED if most.isdigit() and 0 < int(most) < b.get("punkte", 0) else GREEN)
 
     def _entry(self, parent, key: str, value: float, before: str = "", after: str = "") -> None:
         if before:
@@ -508,46 +551,50 @@ class Panel(Views):
                          activeforeground="white", disabledforeground="#6b7488", font=(FONT, 10, "bold"), padx=14,
                          pady=6, cursor="hand2", borderwidth=0)
 
+    # ---------- Bausteine für Einstellungen ----------
+    @staticmethod
+    def _group(parent, title: str) -> tk.Frame:
+        g = tk.Frame(parent, bg=CARD, highlightthickness=1, highlightbackground=EDGE, padx=10, pady=3)
+        g.pack(side="left", fill="both", expand=True, padx=4, pady=5)
+        g.wide = True  # Haken nehmen die ganze Breite
+        tk.Label(g, text=title, bg=CARD, fg=BLUE, font=(FONT, 10, "bold")).grid(row=0, column=0, columnspan=2, sticky="w")
+        return g
+
+    @staticmethod
+    def _line(g, text: str) -> tk.Frame:
+        row = g.grid_size()[1]
+        tk.Label(g, text=text, bg=CARD, fg=DIM, font=(FONT, 9)).grid(row=row, column=0, sticky="w", pady=1)
+        box = tk.Frame(g, bg=CARD)
+        box.grid(row=row, column=1, sticky="w", padx=4, pady=1)
+        return box
+
+    def _combo(self, g, text: str, values, current: str) -> ttk.Combobox:
+        c = ttk.Combobox(self._line(g, text), values=list(values), state="readonly", width=26, font=(FONT, 9))
+        c.set(current)
+        c.bind("<<ComboboxSelected>>", lambda _: self.save())
+        c.pack(side="left")
+        return c
+
+    def _tick(self, parent, text: str, on: bool, cmd=None) -> tk.BooleanVar:
+        var = tk.BooleanVar(value=on)
+        b = tk.Checkbutton(parent, text=text, variable=var, command=cmd or self.save, bg=CARD, fg=TEXT, selectcolor=LINE,
+                           activebackground=CARD, activeforeground=TEXT, font=(FONT, 9), pady=0)
+        if getattr(parent, "wide", False):
+            b.grid(row=parent.grid_size()[1], column=0, columnspan=2, sticky="w")
+        else:
+            b.pack(side="left")
+        return var
+
     # ---------- Schalter ----------
     def _settings(self, parent, s: dict) -> None:
         self.on = s["handeln"]
         self.entries: dict[str, tk.Entry] = {}
-        entry, m = self._entry, s["martingale"]
-
-        def group(title):
-            g = tk.Frame(parent, bg=CARD, highlightthickness=1, highlightbackground=EDGE, padx=10, pady=3)
-            g.pack(side="left", fill="both", expand=True, padx=4, pady=5)
-            tk.Label(g, text=title, bg=CARD, fg=BLUE, font=(FONT, 10, "bold")).grid(row=0, column=0, columnspan=2, sticky="w")
-            return g
-
-        def line(g, text):
-            row = g.grid_size()[1]
-            tk.Label(g, text=text, bg=CARD, fg=DIM, font=(FONT, 9)).grid(row=row, column=0, sticky="w", pady=1)
-            box = tk.Frame(g, bg=CARD)
-            box.grid(row=row, column=1, sticky="w", padx=4, pady=1)
-            return box
-
-        def combo(g, text, values, current):
-            c = ttk.Combobox(line(g, text), values=list(values), state="readonly", width=26, font=(FONT, 9))
-            c.set(current)
-            c.bind("<<ComboboxSelected>>", lambda _: self.save())
-            c.pack(side="left")
-            return c
-
-        def tick(parent, text, on, cmd=None):
-            var = tk.BooleanVar(value=on)
-            b = tk.Checkbutton(parent, text=text, variable=var, command=cmd or self.save, bg=CARD, fg=TEXT, selectcolor=LINE,
-                               activebackground=CARD, activeforeground=TEXT, font=(FONT, 9), pady=0)
-            if parent.master is self.tabs or parent in groups:  # ganze Breite
-                b.grid(row=parent.grid_size()[1], column=0, columnspan=2, sticky="w")
-            else:
-                b.pack(side="left")
-            return var
+        entry, m, line, combo, tick = self._entry, s["martingale"], self._line, self._combo, self._tick
 
         def by_value(d, v):
             return next((k for k, x in d.items() if x == v), next(iter(d)))
 
-        groups = one, two, three = group("Signale"), group("Stop-Loss und Take-Profit"), group("Tradegröße und Martingale")
+        one, two, three = (self._group(parent, x) for x in ("Signale", "Stop-Loss und Take-Profit", "Tradegröße und Martingale"))
         box, self.markets = line(one, "Märkte"), {}
         for part in (SYMBOLS[:4], SYMBOLS[4:]):
             row = tk.Frame(box, bg=CARD)
@@ -583,7 +630,8 @@ class Panel(Views):
         self.size.set(by_value(SIZES, s["groesse"]))
         self.size.bind("<<ComboboxSelected>>", lambda _: self.save())
         self.size.pack(side="left", padx=(0, 8))
-        entry(z, "risiko", s["risiko"], "Risiko", "% je Trade")
+        entry(z, "risiko_usd", s["risiko_usd"], "", "USD")
+        entry(z, "risiko", s["risiko"], "", "%")
         g = line(three, "Grenzen")
         entry(g, "max_trades", s["max_trades"], "", "Trades zugleich")
         entry(g, "max_spread", s["max_spread"], "Spread bis", "% vom SL")
@@ -598,6 +646,64 @@ class Panel(Views):
         entry(line(three, "   Verlust-Grenze"), "martingale.max_verlust", m["max_verlust"], "", "% vom Konto je vergrößertem Trade")
         self.mart_note = tk.Label(three, bg=CARD, fg=DIM, font=(FONT, 9), justify="left", anchor="w", wraplength=480)
         self.mart_note.grid(row=8, column=0, columnspan=2, sticky="w")
+
+    # ---------- Reiter "Zeiten und Internet" ----------
+    def _times_and_net(self, tabs, s: dict) -> None:
+        page = tk.Frame(tabs, bg=CARD)
+        tabs.add(page, text="Zeiten und Internet")
+        entry, line = self._entry, self._line
+        one, two, three = (self._group(page, x) for x in ("Zeiten", "Streams", "Internet jetzt"))
+        self.hours_on = self._tick(one, "Nur zu bestimmten Zeiten handeln", s["zeit"]["an"])
+        box, self.hours = line(one, "   Neue Trades"), {}
+        for key, before in (("von", "von"), ("bis", "bis")):
+            tk.Label(box, text=before, bg=CARD, fg=DIM, font=(FONT, 9)).pack(side="left")
+            self.hours[key] = e = tk.Entry(box, width=7, bg=LINE, fg=TEXT, insertbackground=TEXT, relief="flat", font=(FONT, 10), justify="center")
+            e.insert(0, s["zeit"][key])
+            e.bind("<KeyRelease>", lambda _: self.save_soon())
+            e.pack(side="left", padx=4, ipady=2)
+        tk.Label(box, text="Uhr", bg=CARD, fg=DIM, font=(FONT, 9)).pack(side="left")
+        self.hours_note = tk.Label(one, bg=CARD, fg=DIM, font=(FONT, 9), justify="left", anchor="w", wraplength=400)
+        self.hours_note.grid(row=3, column=0, columnspan=2, sticky="w")
+        entry(line(one, "Frischer Neustart"), "neustart", s["neustart"], "alle", "Stunden (0 = nie)")
+        tk.Label(one, bg=CARD, fg=DIM, font=(FONT, 9), justify="left", anchor="w", wraplength=400, text=(
+            "Der Neustart gibt Speicher frei und lädt alle Streams neu. Er kommt auch früher, wenn der Speicher lange voll ist. "
+            "Offene Trades behalten Stop-Loss und Take-Profit.")).grid(row=5, column=0, columnspan=2, sticky="w")
+
+        b = self._button(one, "Jetzt frisch starten", FRESH_FILE.touch, LINE)
+        b.config(font=(FONT, 9, "bold"), padx=10, pady=2)
+        b.grid(row=6, column=0, columnspan=2, sticky="w", pady=(4, 0))
+
+        entry(line(two, "Höchstens offen"), "max_offen", s["max_offen"], "", "Streams gleichzeitig")
+        entry(line(two, "Stream hängt"), "stall", s["stall"], "nach", "Sekunden Stillstand neu laden")
+        self.rotate = self._tick(two, "Durchschalten: wartende Streams reihum kurz öffnen und lesen", s["durchschalten"])
+        entry(line(two, "Signal gilt noch"), "nachholen", s["nachholen"], "", "Minuten, wenn es später entdeckt wird")
+        self.limit = self._tick(two, "Kurs schon weg: Limit-Order am Einstieg des Streams setzen", s["limit"])
+        entry(line(two, "   Limit-Order"), "limit_min", s["limit_min"], "bleibt", "Minuten liegen")
+        tk.Label(two, bg=CARD, fg=DIM, font=(FONT, 9), justify="left", anchor="w", wraplength=460, text=(
+            "War der Stop-Loss oder Take-Profit inzwischen schon erreicht, wird nichts mehr gehandelt.")).grid(row=7, column=0, columnspan=2, sticky="w")
+        self.net_note = tk.Label(three, bg=CARD, fg=TEXT, font=(FONT, 10), justify="left", anchor="nw", wraplength=440)
+        self.net_note.grid(row=1, column=0, columnspan=2, sticky="nw")
+
+    def show_net(self, d: dict) -> None:
+        n = d.get("internet") or {}
+
+        def mbit(v, digits=1):
+            return "misst noch" if v is None else f"{v:.{digits}f} Mbit/s".replace(".", ",")
+        if not n:
+            self.tiles["netz"].config(text="–", fg=DIM)
+            self.net_note.config(text="Der Bot läuft gerade nicht.")
+            return
+        enough = n.get("reicht")
+        self.tiles["netz"].config(text=mbit(n["bot"]) + (f", reicht für ~{enough}" if enough is not None else ""), fg=TEXT)
+        self.net_note.config(text="\n".join((
+            f"Alle Streams zusammen: {mbit(n['bot'])}",
+            f"Ein Stream im Schnitt: {mbit(n['je_stream'], 2)}",
+            f"Ganzer PC: {mbit(n['pc'])}",
+            f"Höchster Wert in 24 Stunden: {mbit(n['spitze'])}",
+            f"Das reicht für ungefähr {enough} Streams (Schätzung)" if enough is not None else "Wie viele gehen, wird noch gemessen",
+            f"Gerade offen: {n['offen']} von höchstens {n['grenze']}, es warten {n['warten']}",
+            "Bildqualität: 720p. Bei 480p sind viele Zahlen nicht mehr lesbar.",
+            f"Programm läuft seit {time.strftime('%d.%m. %H:%M', time.localtime(d.get('gestartet', 0)))}")))
 
     def toggle_martingale(self) -> None:
         if self.mart.get():
@@ -629,17 +735,23 @@ class Panel(Views):
         self.pending = None
         values, ok = {}, True
         for key, e in self.entries.items():
-            lo, hi = LIMITS["lot" if key.startswith("lot.") else key]
+            lo, hi = LIMITS[key.split(".")[0] if key.startswith(("lot.", "spread.")) else key]
             try:
                 v = float(e.get().replace(",", "."))
-                good = lo <= v <= hi and (key not in ("atr.periode", "magic", "max_trades", "max_spread", "martingale.stufen") or v == int(v))
+                good = lo <= v <= hi and (v == int(v) or not (key in WHOLE or key.startswith("spread.")))
             except ValueError:
                 good = False
             e.config(bg=LINE if good else "#7a2327")
             ok &= good
             if good:
                 values[key] = v
+        hours = {k: clock(e.get()) for k, e in self.hours.items()}
+        for k, e in self.hours.items():
+            e.config(bg=LINE if hours[k] else "#7a2327")
+            ok &= bool(hours[k])
         self.valid = ok
+        self.hours_note.config(text="Offene Trades laufen nach der Zeit normal weiter. Es gilt die Uhr dieses PCs." if all(hours.values()) else
+                               "Bitte eine Uhrzeit wie 10:00 eingeben.", fg=DIM if all(hours.values()) else RED)
         self.trade_btn.config(text="Demo-Trades: AN" if self.on else "Demo-Trades: AUS (nur messen)",
                               bg=GREEN if self.on else LINE, activebackground=GREEN if self.on else LINE)
         if not ok:
@@ -655,7 +767,10 @@ class Panel(Views):
             "lots": {x: values[f"lot.{x}"] for x in SYMBOLS},
             "sl_tp": MODES[self.mode.get()], "tp_regel": TP_RULES[self.tp_rule.get()], "crv": values["crv"],
             "ea_handeln": self.ea_trade.get(), "melden": self.alert.get(), "groesse": SIZES[self.size.get()],
-            "risiko": values["risiko"],
+            "risiko": values["risiko"], "risiko_usd": values["risiko_usd"],
+            "spreads": {x: int(values[f"spread.{x}"]) for x in SYMBOLS}, "zeit": {"an": self.hours_on.get(), **hours},
+            **{k: int(values[k]) for k in ("neustart", "max_offen", "stall", "nachholen", "limit_min")},
+            "durchschalten": self.rotate.get(), "limit": self.limit.get(),
             "magic": int(values["magic"]), "magic_stream": self.magic_stream.get(),
             "atr": {"tf": self.atr_tf.get(), "periode": int(values["atr.periode"]), "sl": values["atr.sl"],
                     "tp": values["atr.tp"]},
@@ -667,8 +782,8 @@ class Panel(Views):
             if not self.valid:
                 messagebox.showwarning("Eingabe prüfen", "Bitte zuerst die rot markierten Felder korrigieren.")
                 return
-            size = f"Risiko je Trade: {self.entries['risiko'].get()} % des Kontos" \
-                if SIZES[self.size.get()] == "risiko" else "Feste Lotgröße je Markt: " + ", ".join(
+            size = f"Risiko je Trade: {self.entries['risiko_usd'].get()} USD" if SIZES[self.size.get()] == "usd" else \
+                f"Risiko je Trade: {self.entries['risiko'].get()} % des Kontos" if SIZES[self.size.get()] == "risiko" else "Feste Lotgröße je Markt: " + ", ".join(
                     f"{coin(x)} {self.entries[f'lot.{x}'].get()}" for x, v in self.markets.items() if v.get())
             if not messagebox.askyesno("Demo-Trades einschalten?",
                                        "Der Bot handelt dann selbst auf dem Demo-Konto.\n\n"
@@ -690,7 +805,7 @@ class Panel(Views):
         self.save()
         self.launching = time.time()
         out = open(STATE_DIR / "bot_ausgabe.txt", "w", encoding="utf-8")
-        self.proc = subprocess.Popen([PYTHON, "-m", "signalbot.main"], cwd=ROOT, stdout=out,
+        self.proc = subprocess.Popen([PYTHON, "-m", "signalbot.starter"], cwd=ROOT, stdout=out,
                                      stderr=subprocess.STDOUT, creationflags=NO_WINDOW)
 
     @staticmethod
@@ -737,6 +852,10 @@ class Panel(Views):
         self.popups.append(w)
         w.after(20000 if nr else 10000, w.destroy)
 
+    def choose_kind(self, kind: str | None) -> None:
+        self.kind = kind
+        self.refresh()
+
     def tick(self) -> None:
         try:
             while self.checked:
@@ -752,6 +871,8 @@ class Panel(Views):
         if STOP_FILE.exists() and age < 90:
             return "Wird beendet ...", AMBER, True
         if not dead and age < 90 and d["ts"] > self.launching:
+            if d["trading"] and not d.get("handelszeit", True):
+                return f"Läuft, handelt wieder ab {self.hours['von'].get()} Uhr", BLUE, True
             return ("Läuft und handelt auf Demo", GREEN, True) if d["trading"] else ("Läuft, misst nur", BLUE, True)
         if self.proc and not dead:
             return "Startet, richtet die Streams ein ...", AMBER, True
@@ -791,9 +912,14 @@ class Panel(Views):
             if (stamp := TRADES_FILE.stat().st_mtime) != self.history_stamp:
                 self.trades, self.history_stamp = read_json(TRADES_FILE, {}), stamp
                 self.show_profit()
+                self.show_rating()
         except OSError:
             pass  # noch keine Trades
-        self.table.set_rows([x for x in rows if self.market is None or x.get("titel") or x["sym"] == self.market])
+        eas = self.ea_numbers()
+        self.table.set_rows([x for x in rows if (self.kind != "signal" if x.get("titel") else self.market in (None, x["sym"])
+                                                 and self.kind in (None, "ea" if x["id"][0] in eas else "signal"))])
+        self._mark(self.kind_buttons, self.kind)
+        self.show_net(d if active else {})
         self.show_assets(d if active else {}, rows)
         self.show_history({p["position"]: p["floating"] for p in d.get("positionen", [])} if active else {})
         self.show_preview(d.get("streams", {}) if active else {})
@@ -821,7 +947,7 @@ class Panel(Views):
         b = d.get("beispiele", {}).get(first) if active else None
         self.show_martingale(b)
         self.summary.config(text=f"{self.trigger.get()}   |   SL/TP: {self.mode.get()}   |   TP-Regel: {self.tp_rule.get()}   |   "
-                                 f"{self.size.get()}   |   Martingale {'AN' if self.mart.get() else 'aus'}")
+                                 f"{self.size.get() + (f" ({self.entries['risiko_usd'].get()})" if SIZES[self.size.get()] == "usd" else "")}   |   Martingale {'AN' if self.mart.get() else 'aus'}")
         if not self.valid:
             self.example.config(text="Rot markierte Werte sind ungültig und werden nicht übernommen.", fg=RED)
         elif b:
@@ -867,7 +993,7 @@ class Panel(Views):
 if __name__ == "__main__":
     mutex = win32event.CreateMutex(None, False, "signalbot_251126_fenster")
     if win32api.GetLastError() == winerror.ERROR_ALREADY_EXISTS:
-        old = win32gui.FindWindow(None, "Signal-Bot")  # schon offen: nur nach vorn holen
+        old = win32gui.FindWindow(None, TITLE)  # schon offen: nur nach vorn holen
         if old:
             win32gui.ShowWindow(old, win32con.SW_RESTORE)
             win32gui.SetForegroundWindow(old)

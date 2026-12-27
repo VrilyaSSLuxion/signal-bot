@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+state/
+alt/
+versionen/
+arbeit/*
+!arbeit/test_*.py
+.mcp.json
+.claude/
+PROJEKT-INFO.md
+UEBERGABE.md
+*.log

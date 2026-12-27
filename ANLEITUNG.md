@@ -1,4 +1,4 @@
-# Signal-Bot: Bedienung
+# Signal-Bot V2: Bedienung
 
 Der Bot öffnet mehrere YouTube-Signal-Streams, liest die Signale aus den Charts, stimmt sie ab und
 verfolgt sie auf Papier. Orders gibt er nur, wenn du es einschaltest, und nur auf einem Demo-Konto.
@@ -10,6 +10,11 @@ Keine Anlageberatung. Die alte Fassung mit Konzept liegt in `alt/`.
 - **Schalter „Demo-Trades“:** aus = nur messen, an = der Bot handelt selbst auf dem Demo-Konto. Wirkt sofort.
 - **Märkte:** Bitcoin, Ethereum, XRP, Solana, ADA, Dogecoin und Gold einzeln ankreuzen. Mehr Coins gibt es bei
   RoboForex (MT5) nicht. Gold ist am Wochenende zu. Je mehr Märkte, desto mehr Fenster und Arbeitsspeicher.
+
+## Versionen
+- Im Ordner `versionen` liegt jede Version vollständig: `V1`, `V2` und so weiter. Was neu ist, steht in `VERSIONEN.md`.
+- **Zurück zu einer alten Version:** Bot beenden, Fenster schließen, den Inhalt von zum Beispiel `versionen/V1` in den Hauptordner
+  kopieren und alles ersetzen. Einstellungen, Trades und Historie im Ordner `state` bleiben dabei erhalten.
 
 ## Stream-Fenster
 - Die Streams laufen **unsichtbar**: Die Fenster liegen außerhalb des Bildschirms und stehen nicht in der Taskleiste.
@@ -28,11 +33,12 @@ Keine Anlageberatung. Die alte Fassung mit Konzept liegt in `alt/`.
 - **Vorschau:** Miniaturbild von jedem Stream. Klick darauf zeigt ihn groß, nur zum Ansehen.
 - **Trading-Bots von anderen (EA)** stehen in einer eigenen Gruppe. Sie werden nur auf Papier gemessen, bis in den
   Einstellungen „Trades mithandeln“ an ist.
-- **Neue Versuche von selbst:** Lädt eine Seite nicht, nach etwa 2 Minuten. Eingefroren (3 Minuten kein neues Bild): alle
-  3 Minuten, nach 4 vergeblichen Versuchen kommt ein wartender Stream dran und der eingefrorene nach 15 Minuten wieder.
-  Ist das Internet zu langsam, probiert der Bot alle paar Minuten zwei Streams mehr.
-- **Internet:** Der Bot beginnt mit 10 Streams und öffnet mehr, solange die Bilder scharf bleiben. Die übrigen „warten“.
-  Auch bei vollem Speicher oder voller Festplatte öffnet er keine weiteren.
+- **Neue Versuche von selbst:** Lädt eine Seite nicht, nach etwa 2 Minuten. Steht das Bild still (Einstellung, sonst 120
+  Sekunden), lädt der Bot neu. Nach 4 vergeblichen Versuchen kommt ein wartender Stream dran, der eingefrorene nach 15 Minuten
+  wieder. Ist 10 Minuten lang kein Signal lesbar, lädt er ebenfalls neu, danach immer seltener.
+- **Unscharfes Bild:** Der Bot wählt 720p und lädt notfalls neu. Erst wenn das nicht hilft, schließt er Streams.
+- **Internet:** Der Bot beginnt mit 10 Streams und öffnet alle 3 Minuten zwei mehr, solange die Bilder scharf bleiben. Auch bei
+  vollem Speicher oder voller Festplatte öffnet er keine weiteren.
 - Neue Streams liest der Bot mit den allgemeinen Regeln. Ungewöhnliche Charts müssen eventuell angepasst werden.
 
 ## Wie viele Streams müssen zustimmen? („Signal auslösen“)
@@ -68,7 +74,13 @@ Keine Anlageberatung. Die alte Fassung mit Konzept liegt in `alt/`.
 - **Streams-Tabelle:** „ansehen“ öffnet den Stream klein, „laden“ lädt ihn neu. Rechtsklick: Menü. Lädt man einen Stream
   neu, der „wartet“, holt der Bot ihn nach vorn und schließt dafür den unwichtigsten.
 - **Meldung:** Bei jedem neuen Signal kommt unten rechts ein kleines Fenster mit Knopf „Ansehen“. Abschaltbar in den Einstellungen.
-- **Gewinn pro Tag:** eine Zeile je Tag und eine je Stream.
+- **Historie:** links Tage, Wochen oder Monate, rechts die Streams oder einzelnen Trades. Klick auf einen Zeitraum zeigt rechts nur
+  ihn, noch ein Klick wieder alles. Ein Trade zählt zu dem Tag, an dem er geschlossen wurde.
+- **Beste Handelszeiten:** Ergebnis je Uhrzeit oder Wochentag des Einstiegs.
+- **Auswertung** (bei den Einstellungen): ein Stream je Zeile mit den letzten 5 Tagen. Klick auf „Handeln“ = weiter messen, aber nicht
+  mehr handeln. Klick auf „Beobachten“ = gar nicht mehr öffnen. Noch ein Klick schaltet wieder ein.
+- **Insgesamt** in der Tabelle „Märkte“ zählt alle Tage zusammen, „Heute“ nur heute. Darum kann „Insgesamt“ besser sein als „Heute“.
+- **„groß“** rechts in jeder Kopfzeile zeigt diesen Bereich allein über das ganze Fenster.
 - **Bereiche** (Märkte, Livestreams, Einstellungen, Trades) klappen mit Klick auf ihren Namen auf und zu. Sind die
   Einstellungen offen, klappt „Märkte“ solange zu.
 - **Art „Papier: Spread 70 % vom SL“:** kein echter Trade, weil der Spread zu teuer war. Der Bot verfolgt das Signal nur
@@ -76,6 +88,16 @@ Keine Anlageberatung. Die alte Fassung mit Konzept liegt in `alt/`.
 - **Trades und Signale:** Auf, Einstieg, SL, TP, beteiligte Streams, Ergebnis und Zu.
 - **Einzelne Streams:** jedes neue Signal eines Streams, auf Papier mit 1,5 x ATR verfolgt, damit man die Streams
   fair vergleichen kann. R = Vielfaches des Risikos.
+
+## Zeiten und Internet (Einstellungen)
+- **Nur zu bestimmten Zeiten handeln:** neue Trades nur zwischen „von“ und „bis“, Uhr des PCs. 22:00 bis 06:00 geht auch. Offene
+  Trades laufen weiter, wartende Limit-Orders werden gelöscht.
+- **Frischer Neustart:** alle 12 Stunden (einstellbar, 0 = nie) startet das Programm samt Streams neu und gibt Speicher frei.
+- **Durchschalten:** Reicht das Internet nicht für alle, wechseln 3 Plätze reihum durch die wartenden Streams.
+- **Später entdeckte Signale:** War ein Stream zwischendurch nicht offen, gilt ein neues Signal noch so viele Minuten wie eingestellt.
+  War SL oder TP inzwischen erreicht, passiert nichts.
+- **Limit-Order:** Ist der Kurs schon weg, wartet eine Limit-Order am Einstieg des Streams. Dann ist auch ein älteres Signal erlaubt.
+- **Internet jetzt:** gemessener Verbrauch. Für einzelne Streams geht nur der Durchschnitt, weil Edge alles zusammen lädt.
 
 ## Martingale (Einstellungen, anfangs aus)
 - Verliert ein Trade, wird der nächste **dieses Streams in diesem Markt** größer (Faktor, z. B. 1,5). Nach einem Gewinn
@@ -107,8 +129,7 @@ große Pfeile mit Linien = Abstimmung mit Einstieg, SL und TP. Er zeigt nur an u
 - **Betreiber:** Mehrere Streams vom selben Betreiber zählen einmal.
 - **Gültigkeit:** Ein Signal gilt 3 Kerzen seiner Zeitebene (M5 = 15 Minuten).
 - **Online:** alle 10 Minuten wird die ganze Liste geprüft.
-- **Eingefroren:** 5 Minuten ohne Bewegung im Bild. Der Stream bleibt in der Liste, zählt nicht mit, wird alle
-  30 Minuten neu geladen und macht von selbst wieder mit, sobald er läuft.
+- **Eingefroren:** 120 Sekunden ohne Bewegung im Bild (einstellbar). Der Stream zählt dann nicht mit, bis er wieder läuft.
 
 ## SL und TP (im Bedienfenster)
 - **Genau vom Stream, sonst Bot** (Standard): SL und TP1 vom besten zustimmenden Stream, der beides nennt. Nennt keiner
@@ -122,6 +143,9 @@ große Pfeile mit Linien = Abstimmung mit Einstieg, SL und TP. Er zeigt nur an u
 - Auf Papier laufen bei jeder Abstimmung **alle** Varianten mit, auch deine. So sieht man, welche besser ist.
 
 ## Tradegröße (im Bedienfenster)
+- **Festes Risiko in USD** (Standard): zum Beispiel 100. Der Bot rechnet die Lot bei jedem Trade so aus, dass beim SL etwa dieser Betrag
+  verloren geht, egal welcher Markt und wie weit der SL weg ist. Es wird abgerundet, bei schnellen Sprüngen kann es mehr werden.
+- **Spreadfilter je Markt:** Reiter „Märkte und Lot“, in Punkten wie in MetaTrader, 0 = aus. Dazu gilt „Spread bis x % vom SL“.
 - **Risiko in % vom Konto:** Der Bot berechnet die Lotgröße so, dass beim SL höchstens dieser Anteil verloren geht.
 - **Feste Lotgröße:** je Markt im Reiter „Märkte und Lot“. 1 Lot ist je Coin verschieden groß, deshalb eigene Werte.
   Dort stehen auch Wert der Position, Verlust beim SL und wie viel davon der Spread ausmacht.

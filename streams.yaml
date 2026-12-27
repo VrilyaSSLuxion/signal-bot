@@ -19,9 +19,11 @@ streams:
   url: https://www.youtube.com/watch?v=HqypBUgne0c
   charts: [BTCUSD, ETHUSD]
   timeframe: M1
+  aktiv: true
+  kategorie: signal
+  kanal: Forex & Crypto Live Signals
   betreiber: relaxtrade
   art: level
-  kanal: Forex & Crypto Live Signals
 - nr: 2
   name: Infinity Algo BTC+ETH 5m
   url: https://www.youtube.com/watch?v=LmQuxqWle8U
