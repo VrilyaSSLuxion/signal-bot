@@ -1,4 +1,4 @@
-# Signal-Bot V2: Bedienung
+# Signal-Bot V3: Bedienung
 
 Der Bot öffnet mehrere YouTube-Signal-Streams, liest die Signale aus den Charts, stimmt sie ab und
 verfolgt sie auf Papier. Orders gibt er nur, wenn du es einschaltest, und nur auf einem Demo-Konto.
@@ -26,7 +26,12 @@ Keine Anlageberatung. Die alte Fassung mit Konzept liegt in `alt/`.
   er den Stream aus und sagt dir, welchen du wegklicken musst.
 - Der Bot nutzt ein eigenes Edge-Profil (`state/edge-profil`), dein normaler Browser bleibt unberührt.
 
-## Reiter „Streams“ und „Vorschau“
+## Reiter „Streams bearbeiten“ und „Vorschau“
+- **An und aus:** in der Liste auf den Haken in der Spalte „An“ klicken. Ausgeschaltete Streams öffnet der Bot nicht mehr.
+- **Heatmap / Orderbuch:** eigene Gruppe nur zum Ansehen. Der Bot prüft, ob sie online sind, öffnet sie aber nicht und handelt sie nicht,
+  weil sie keine Kauf- oder Verkaufssignale zeigen. „YouTube“ öffnet sie im normalen Browser.
+- **Spalte „Live“:** ✔ Uhr = die Uhr im Bild stimmt. ✔ Kurs = der Kurs im Bild passt zum echten. ? = nichts davon lesbar.
+  ✖ alt = Uhr oder Kurs passen nicht, wahrscheinlich eine Aufzeichnung. Der Stream zählt dann nicht mit. Andere Zeitzonen sind erlaubt.
 - **Streams:** Stream anklicken, Link, Name, Markt oder Zeitebene ändern, **Speichern**. Oder **+ Neuer Stream**.
   Zeigt ein Stream zwei Charts nebeneinander, den rechten als 2. Markt eintragen. Der Bot übernimmt es von selbst.
 - **Neu laden / Alle neu laden:** öffnet die Seiten neu.
@@ -36,6 +41,8 @@ Keine Anlageberatung. Die alte Fassung mit Konzept liegt in `alt/`.
 - **Neue Versuche von selbst:** Lädt eine Seite nicht, nach etwa 2 Minuten. Steht das Bild still (Einstellung, sonst 120
   Sekunden), lädt der Bot neu. Nach 4 vergeblichen Versuchen kommt ein wartender Stream dran, der eingefrorene nach 15 Minuten
   wieder. Ist 10 Minuten lang kein Signal lesbar, lädt er ebenfalls neu, danach immer seltener.
+- **Bildqualität:** 720p. Liest der Bot das verkleinerte Bild (480p) sechsmal genauso richtig, stellt er den Stream auf 480p.
+  Mehr als 720p bringt nichts, weil die Fenster nicht größer sind.
 - **Unscharfes Bild:** Der Bot wählt 720p und lädt notfalls neu. Erst wenn das nicht hilft, schließt er Streams.
 - **Internet:** Der Bot beginnt mit 10 Streams und öffnet alle 3 Minuten zwei mehr, solange die Bilder scharf bleiben. Auch bei
   vollem Speicher oder voller Festplatte öffnet er keine weiteren.
@@ -85,6 +92,9 @@ Keine Anlageberatung. Die alte Fassung mit Konzept liegt in `alt/`.
   Einstellungen offen, klappt „Märkte“ solange zu.
 - **Art „Papier: Spread 70 % vom SL“:** kein echter Trade, weil der Spread zu teuer war. Der Bot verfolgt das Signal nur
   zum Lernen weiter. Ergebnis dann in R: +3,2 R = 3,2-mal so viel gewonnen, wie man riskiert hätte.
+- **Screenshot:** Bei jedem neuen Signal speichert der Bot das Bild des Streams (`state/bilder`, 30 Tage). „zeigen“ in der Tabelle, Rechtsklick
+  oder der Knopf in der Meldung öffnet es. Trades aus der Zeit vor V3 haben keins.
+- **Schwache Streams selbst stummschalten** (anfangs aus): An = Streams unter 35 % Treffer laufen nur auf Papier.
 - **Trades und Signale:** Auf, Einstieg, SL, TP, beteiligte Streams, Ergebnis und Zu.
 - **Einzelne Streams:** jedes neue Signal eines Streams, auf Papier mit 1,5 x ATR verfolgt, damit man die Streams
   fair vergleichen kann. R = Vielfaches des Risikos.
@@ -94,9 +104,10 @@ Keine Anlageberatung. Die alte Fassung mit Konzept liegt in `alt/`.
   Trades laufen weiter, wartende Limit-Orders werden gelöscht.
 - **Frischer Neustart:** alle 12 Stunden (einstellbar, 0 = nie) startet das Programm samt Streams neu und gibt Speicher frei.
 - **Durchschalten:** Reicht das Internet nicht für alle, wechseln 3 Plätze reihum durch die wartenden Streams.
-- **Später entdeckte Signale:** War ein Stream zwischendurch nicht offen, gilt ein neues Signal noch so viele Minuten wie eingestellt.
-  War SL oder TP inzwischen erreicht, passiert nichts.
-- **Limit-Order:** Ist der Kurs schon weg, wartet eine Limit-Order am Einstieg des Streams. Dann ist auch ein älteres Signal erlaubt.
+- **Einstieg:** Ein neues Signal gilt, solange weder der SL noch das letzte Ziel erreicht war. Beispiel Long, Einstieg 5.000:
+  Kurs 4.990 = sofort kaufen. Kurs 5.010 = Limit-Order bei 5.000 (Haken „Limit-Order“). Die Limit-Order verfällt nach der
+  eingestellten Zeit, bei einem neuen Signal des Streams oder wenn das letzte Ziel ohne uns erreicht wurde.
+- **Ohne genannten Einstieg** gilt ein später entdecktes Signal nur so viele Minuten wie eingestellt.
 - **Internet jetzt:** gemessener Verbrauch. Für einzelne Streams geht nur der Durchschnitt, weil Edge alles zusammen lädt.
 
 ## Martingale (Einstellungen, anfangs aus)
@@ -104,6 +115,7 @@ Keine Anlageberatung. Die alte Fassung mit Konzept liegt in `alt/`.
   oder nach der letzten Stufe geht es wieder mit der normalen Größe los. Es zählt erst ab dem Einschalten.
 - Solange ein Trade des Streams in dem Markt läuft, macht er dort keinen zweiten, auch wenn „Neues Signal auch handeln“ an ist.
 - „Verlust-Grenze“ kürzt die Vergrößerung, wenn ein Trade sonst zu viel vom Konto riskiert.
+- Bis 20 Stufen möglich. Bei Faktor 1,5 ist der Trade nach 8 Verlusten 26-mal so groß, nach 12 Verlusten 130-mal.
 - Vorsicht: viele kleine Gewinne, dafür selten ein sehr großer Verlust. Unter den Feldern steht, was eine Pechsträhne kostet.
 
 ## Backtest
@@ -132,9 +144,14 @@ große Pfeile mit Linien = Abstimmung mit Einstieg, SL und TP. Er zeigt nur an u
 - **Eingefroren:** 120 Sekunden ohne Bewegung im Bild (einstellbar). Der Stream zählt dann nicht mit, bis er wieder läuft.
 
 ## SL und TP (im Bedienfenster)
-- **Genau vom Stream, sonst Bot** (Standard): SL und TP1 vom besten zustimmenden Stream, der beides nennt. Nennt keiner
+- **Genau vom Stream, sonst Bot** (Standard): SL und Ziele vom besten zustimmenden Stream, der beides nennt. Nennt keiner
   beides, oder passen die Werte nicht mehr zum Kurs, gilt „Bot lernt selbst“.
-- **Bot lernt selbst:** Abstand nach der Schwankung (ATR der Signal-Zeitebene), er lernt die beste von 16 Kombinationen.
+- **Bei TP1, TP2, TP3:** je ein Drittel, 70/15/15 %, 50/30/20 % oder alles bei TP1. Der Bot macht je Ziel eine Order. Alle zusammen
+  verlieren beim SL den eingestellten Betrag. Im Verlauf steht es als ein Trade, zum Beispiel „TP1, Rest SL“.
+- **Kursunterschied ausgleichen** (anfangs aus): Der Kurs im Stream (z. B. Binance) weicht vom Broker ab. An = der Bot misst den
+  Unterschied und verschiebt Einstieg, SL und TP darum. Aus = genau die Zahlen aus dem Stream.
+- **Bot lernt selbst (ATR):** ATR ist die durchschnittliche Größe einer Kerze. Der SL liegt 1 bis 2,5 ATR weg, der TP 1- bis 3-mal so weit.
+  Alle 16 Kombinationen laufen auf Papier mit, und der Bot nimmt immer öfter die beste. Gerechnet wird in der Zeitebene des Signals.
 - **Meine ATR-Werte:** Zeitebene, Periode und Faktoren. Beispiel M15, 14, SL 1,5x, TP 2x.
 - **Meine Prozent-Werte:** fester Abstand in Prozent vom Kurs. Beispiel SL 1 %, TP 1,5 %.
 - **Streams Mitte / eng / weit:** aus den Werten der zustimmenden Streams (Median / nächste / fernste).
@@ -145,7 +162,8 @@ große Pfeile mit Linien = Abstimmung mit Einstieg, SL und TP. Er zeigt nur an u
 ## Tradegröße (im Bedienfenster)
 - **Festes Risiko in USD** (Standard): zum Beispiel 100. Der Bot rechnet die Lot bei jedem Trade so aus, dass beim SL etwa dieser Betrag
   verloren geht, egal welcher Markt und wie weit der SL weg ist. Es wird abgerundet, bei schnellen Sprüngen kann es mehr werden.
-- **Spreadfilter je Markt:** Reiter „Märkte und Lot“, in Punkten wie in MetaTrader, 0 = aus. Dazu gilt „Spread bis x % vom SL“.
+- **Spreadfilter je Markt:** Reiter „Märkte und Lot“, in Punkten wie in MetaTrader. Automatisch misst der Bot alle 6 Stunden den normalen
+  Spread der letzten 7 Tage und handelt nicht ab „Zu hoch ab“. Ohne Haken gilt „Eigener Wert“, 0 = aus. Dazu gilt „Spread bis x % vom SL“.
 - **Risiko in % vom Konto:** Der Bot berechnet die Lotgröße so, dass beim SL höchstens dieser Anteil verloren geht.
 - **Feste Lotgröße:** je Markt im Reiter „Märkte und Lot“. 1 Lot ist je Coin verschieden groß, deshalb eigene Werte.
   Dort stehen auch Wert der Position, Verlust beim SL und wie viel davon der Spread ausmacht.

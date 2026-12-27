@@ -27,7 +27,7 @@ r=go([(0,sign('long',.8)),(200,sign('long',.8)),(500,sign('short',.4)),(520,sign
 # Handel mit nachgestelltem MT5
 b=M.Bot(M.load_config()); b.trades={'open':[],'closed':[],'shadow':[],'verlauf':[],'limit':[]}; b.feed=type('F',(),{'decision':lambda *a:None,'vote':lambda *a:None})()
 b.streams={'A':{'nr':3,'name':'A'}}; b._notify=lambda t:None; b.learner.streams.muted=lambda s:False
-b.switches=L.clean({'groesse':'usd','risiko_usd':100,'sl_tp':'stream','min_streams':1,'mehrfach':True,'max_trades':50,'spreads':{'BTCUSD':1900}}); b.cfg['trading']['enabled']=True
+b.switches=L.clean({'groesse':'usd','risiko_usd':100,'sl_tp':'stream','min_streams':1,'mehrfach':True,'max_trades':50,'spreads':{'BTCUSD':1900},'spread_auto':False}); b.cfg['trading']['enabled']=True
 b.learner.sltp.update=lambda *a:None
 q=[100.,100.1]; pts=[1880]; hit=['']; sent=[]; lim=[]; gone=[]
 m=M.mt; m.bid_ask=lambda s:tuple(q); m.atr=lambda *a:1.; m.server_time=lambda s:0; m.positions=lambda:[]; m.account=lambda:{'equity':50000}; m.spread_points=lambda s:pts[0]; m.touched=lambda *a:hit[0]
@@ -45,7 +45,7 @@ n=len(sent); e=sig(120); assert e['demo'] and len(sent)==n+1,'2 Minuten alt: noc
 e=sig(1200); assert e['status']=='ausgelassen' and 'zu alt' in e['hinweis'] and len(sent)==n+1,'20 Minuten alt ohne Limit: nicht mehr'
 hit[0]='SL'; e=sig(120); assert e['hinweis']=='SL war schon erreicht' and len(sent)==n+1; hit[0]=''
 b.switches['limit']=True
-e=sig(1200); assert e['demo'] and len(sent)==n+2 and not lim,'Kurs noch am Einstieg: sofort'
+e=sig(1200,entry=100.1); assert e['demo'] and len(sent)==n+2 and not lim,'Kurs nicht schlechter als der Einstieg: sofort'
 q[:]=[100.8,100.9]; e=sig(1200); assert e['status']=='wartet' and lim[-1][2]==100. and lim[-1][3:5]==(99.,102.) and len(sent)==n+2,'Kurs weg: Limit am Einstieg'
 m.order_state=lambda t:('wartet',0,0.); b._check_limits(); assert len(b.trades['limit'])==1
 q[:]=[102.1,102.2]; b._check_limits(); assert gone==[501],'TP ohne uns erreicht: löschen'

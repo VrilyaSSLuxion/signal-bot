@@ -107,6 +107,14 @@ def size(symbol: str, sl_distance: float, risk_frac: float, lot: float | None) -
             "verlust_min_lot": per_lot * info.volume_min, "equity": equity}
 
 
+def split(symbol: str, volume: float, shares: list[float]) -> list[float]:
+    """Lot auf mehrere Take-Profits verteilen. Was nicht aufgeht, kommt zu TP1. Zu kleine Teile fallen weg."""
+    info = mt5.symbol_info(symbol)
+    parts = [_lot(info, volume * x) for x in shares]
+    parts[0] = _lot(info, volume - sum(parts[1:]))
+    return parts
+
+
 def _volume_for_risk(info, sl_distance: float, risk_money: float) -> float:
     loss_per_lot = sl_distance / info.trade_tick_size * info.trade_tick_value
     if loss_per_lot <= 0:

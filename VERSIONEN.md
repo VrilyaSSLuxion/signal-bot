@@ -1,5 +1,16 @@
 # Versionen
 
+## V3 (27.12.2026)
+- Mehrere Ziele (TP1, TP2, TP3): Die Position wird aufgeteilt, der Verlust beim SL bleibt zusammen der eingestellte Betrag
+- Signale gelten, solange SL und letztes Ziel nicht erreicht sind: besserer Kurs = sofort, schlechterer Kurs = Limit-Order
+- Prüfung, ob ein Stream wirklich live ist (Uhr und Kurs im Bild), Spalte „Live“
+- Screenshot bei jedem neuen Signal
+- Spreadfilter automatisch aus den gemessenen Werten der letzten 7 Tage
+- Neue Gruppe Heatmap und Orderbuch zum Ansehen
+- 480p von selbst, wenn es für die Texterkennung reicht
+- Schwache Streams werden nur noch auf Wunsch stummgeschaltet, Martingale bis 20 Stufen
+- Pulsierender Punkt, unterstrichene Überschriften, Märkte nach Alphabet, Streams mit einem Klick an und aus
+
 ## V2 (27.12.2026)
 - Festes Risiko in USD je Trade, die Lot rechnet der Bot aus
 - Spreadfilter in Punkten für jeden Markt

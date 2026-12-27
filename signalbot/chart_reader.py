@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import logging
 import re
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, field
 
 import cv2
 import numpy as np
@@ -29,6 +30,8 @@ class ChartSignal:
     tp: float | None = None
     position: float = 1.0     # wo im Chart das Schild steht (0 = links/alt, 1 = rechts/neu)
     timeframe: str | None = None  # aus der Kopfzeile, falls lesbar
+    tps: list[float] = field(default_factory=list)  # alle Take-Profits, TP1 zuerst
+    spot: tuple | None = None     # wo im Bild das Signal steht (0..1), für den Screenshot
 
 
 SEP = r"\s*[:;.=(]?\s*\$?\s*"
@@ -36,6 +39,7 @@ ENTRY_RE = re.compile(r"(?:\b[EM]?NTRY" + SEP + r"|\b(?:ABOVE|BELOW)\s*)" + NUM)
 SL_RE = re.compile(r"\b(?:SL|STOP\s*LOSS|STOP)(?:\s*AT\s*|" + SEP + ")" + NUM)
 TP_RE = re.compile(r"\b(?:TP?|TAKE\s*PROFIT)\s*1\s*(?:[:;.=($]|AT|\s?★|\s(?=[\d.,]{4}))\s*\$?\s*" + NUM)
 # Vorwort ("Smart", "Strong") darf verlesen sein; "SAL"/"SALL" sind typische Lesefehler für "SELL"
+TP_MORE = [re.compile(r"\b(?:TP?|TAKE\s*PROFIT)\s*" + n + r"\s*(?:[:;.=($]|AT|\s?★|\s(?=[\d.,]{4}))\s*\$?\s*" + NUM) for n in "234"]
 LABEL_RE = re.compile(r"^\W*(?:[A-Z]{2,10}\s*)?(BUY|SELL|SALL?|SEL|LONG|SHORT)\W*$")
 FRAGMENT_RE = re.compile(r"BUY|SEL|SAL|LONG|SHORT")
 
@@ -102,6 +106,58 @@ def symbol_by_price(boxes, prices: dict[str, float], aliases: dict[str, list[str
         return expected if hits.get(expected, 0) >= 3 else None
     best = max(hits, key=hits.get, default=None)
     return best if best and hits[best] >= 3 else None
+
+
+ZONES = {"UTC": 0, "GMT": 0, "IST": 5.5, "CET": 1, "CEST": 2, "EST": -5, "EDT": -4}
+CLOCK_RE = re.compile(r"(?<!\d)(\d{1,2}):(\d{2}):(\d{2})\s*(AM|PM)?\s*\(?(UTC|GMT|IST|CEST|CET|EST|EDT)\s*(?:([+-])\s*(\d{1,2})(?::?(30|45))?)?")
+
+
+def clock_lag(boxes, now: float) -> float | None:
+    """So viele Sekunden geht die Uhr im Bild gegen die echte nach (minus = vor). None = keine Uhr mit Zeitzone zu sehen.
+
+    Ohne Datum im Bild fällt ein Unterschied von genau 24 Stunden nicht auf."""
+    lags = []
+    for t, conf, *_ in boxes:
+        if conf < 0.6 or not (m := CLOCK_RE.search(t)) or int(m[1]) > 23 or int(m[2]) > 59 or int(m[3]) > 59:
+            continue
+        hour = int(m[1]) % 12 + 12 * (m[4] == "PM") if m[4] else int(m[1])
+        zone = ZONES[m[5]] + (int(m[7]) + int(m[8] or 0) / 60) * (1 if m[6] == "+" else -1) if m[6] else ZONES[m[5]]
+        shown = hour * 3600 + int(m[2]) * 60 + int(m[3]) - zone * 3600
+        lags.append((now - shown + 43200) % 86400 - 43200)
+    return min(lags, key=abs) if lags else None
+
+
+def shown_price(boxes, price: float) -> float | None:
+    """Der laufende Kurs im Chart: Schlusskurs der Kopfzeile ("C49,917.68") oder das Schild über dem Kerzen-Countdown."""
+    boxes = [b for b in boxes if b[1] >= 0.6]
+
+    def value(text):
+        v = to_float(text)
+        return v if v and abs(v - price) / price < 0.15 else None
+    for t, _, _, y in boxes:
+        if y < 0.2 and re.search(r"[HL]\s?\d", t) and (m := re.search(r"C\s?" + NUM, t)) and (v := value(m[1])):
+            return v
+    for t, _, x, y in boxes:
+        if not re.fullmatch(r"\d\d:\d\d(:\d\d)?", t):
+            continue
+        scale = [(b, v) for u, _, a, b in boxes if abs(a - x) < 0.04 and re.fullmatch(NUM, u) and (v := value(u))]
+        values = sorted({v for _, v in scale})
+        if not (step := _grid_step(values)):
+            continue
+
+        def on_grid(v):  # so weit wie die Linien der Skala auseinander: eine Linie, nicht der Kurs
+            return sum(abs((v - w) / step - round((v - w) / step)) < 0.01 for w in values) > len(values) / 2
+        near = sorted((abs(b - y), v) for b, v in scale if not on_grid(v) and abs(b - y) < 0.045)
+        if near:
+            return near[0][1]
+    return None
+
+
+def _grid_step(values: list[float]) -> float:
+    """Abstand der Linien auf der Preisskala: der häufigste Unterschied zwischen zwei Nachbarn."""
+    gaps = [float(f"{b - a:.6g}") for a, b in zip(values, values[1:])]
+    best = max(gaps, key=gaps.count, default=0)
+    return best if gaps.count(best) > 1 else 0
 
 
 def table_position(boxes) -> str | None:
@@ -287,13 +343,24 @@ def interpret(boxes, symbol: str, aliases: list[str], art: str | None = None) ->
     entry, sl, tp = (None,) * 3 if art == "schild" else (level(ENTRY_RE), level(SL_RE), level(TP_RE))
     if entry is not None and tp is not None and abs(tp - entry) / entry > 0.1:
         tp = None  # Lesefehler
+    spot = next(((x, y) for t, _, x, y in boxes if ENTRY_RE.search(t)), None)
+
+    def targets():
+        """TP1, TP2, ... solange jeder weiter weg liegt als der davor."""
+        out, up = [tp] if tp else [], tp is not None and ref is not None and tp > (sl if ref == tp and sl else ref)
+        for rx in TP_MORE:
+            v = level(rx) if out else None
+            if v is None or (v > out[-1]) != up or abs(v - out[-1]) / v > 0.1:
+                break
+            out.append(v)
+        return out
     ref = entry if entry is not None else tp
     if sl is not None and ref is not None and sl != ref:
         direction = "short" if sl > ref else "long"
         lo, hi = sorted((sl, tp)) if tp is not None else (None, None)
         ordered = entry is None or tp is None or lo < entry < hi
         near = abs(sl - ref) / ref < 0.1  # 10 % Abstand wäre ein Lesefehler
-        return ChartSignal(symbol, direction, "level", entry, sl, tp) if ordered and near else None
+        return ChartSignal(symbol, direction, "level", entry, sl, tp, tps=targets(), spot=spot) if ordered and near else None
 
     if entry is not None and tp is not None and entry != tp and abs(tp - entry) / entry < 0.1:
         # SL verdeckt: Richtung folgt auch aus der Lage von TP1. Ein Lesefehler würde sie umdrehen, deshalb muss sie
@@ -301,7 +368,7 @@ def interpret(boxes, symbol: str, aliases: list[str], art: str | None = None) ->
         signs = {"long" if m.group(1) in ("BUY", "LONG") else "short" for t, *_ in boxes if (m := LABEL_RE.match(t))}
         if signs and ("long" if tp > entry else "short") not in signs:
             return None
-        return ChartSignal(symbol, "long" if tp > entry else "short", "level", entry, None, tp)
+        return ChartSignal(symbol, "long" if tp > entry else "short", "level", entry, None, tp, tps=targets(), spot=spot)
 
     if art == "level":
         return None
@@ -319,10 +386,10 @@ def interpret(boxes, symbol: str, aliases: list[str], art: str | None = None) ->
     labels = [a for a in labels if not any(a[1] != b[1] and abs(a[2] - b[2]) < 0.02 and abs(a[0] - b[0]) < 0.2
                                            for b in labels)]
     if labels:
-        x, word, _ = max(labels)
+        x, word, y = max(labels)
         if any(u > x for u in unclear):  # neueres Schild nicht sicher lesbar -> kein altes Signal melden
             return None
-        return ChartSignal(symbol, "long" if word in ("BUY", "LONG") else "short", "schild", position=round(x, 2))
+        return ChartSignal(symbol, "long" if word in ("BUY", "LONG") else "short", "schild", position=round(x, 2), spot=(x, y))
     return None
 
 
@@ -345,6 +412,7 @@ def read_charts(img: np.ndarray, charts: list[str], aliases: dict[str, list[str]
             done[key] = ocr_boxes(cv2.resize(part, None, fx=z, fy=z, interpolation=cv2.INTER_CUBIC))
         boxes = done[key]
         symbol, reason = expected, ""
+        lag = clock_lag(boxes, time.time())
         if art == "liste":  # Trade-Liste eines Bots. Sie blättert oft, ein fehlender Markt heißt also nicht "geschlossen"
             pos = listed_position(boxes, "GOLD|XAU" if expected == "XAUUSD" else expected.removesuffix("USD"),
                                   (prices or {}).get(expected))
@@ -375,14 +443,14 @@ def read_charts(img: np.ndarray, charts: list[str], aliases: dict[str, list[str]
             symbol = symbol_by_price(boxes, prices, aliases, expected)
             if symbol is None:
                 out.setdefault(expected, None)
-                info.setdefault(expected, {"tf": None, "grund": "kein Chart erkennbar (Werbung?)"})
+                info.setdefault(expected, {"tf": None, "grund": "kein Chart erkennbar (Werbung?)", "uhr": lag})
                 continue
         if art == "pfeile" or art in SIGN_STYLES:
             arrows = (find_arrows(part) if art == "pfeile" else find_signs(part, art)) if shows_symbol(boxes, aliases[symbol]) else []
-            sig = ChartSignal(symbol, arrows[-1][1], "pfeil", position=round(arrows[-1][0], 2)) if arrows else None
+            sig = ChartSignal(symbol, arrows[-1][1], "pfeil", position=round(arrows[-1][0], 2), spot=(arrows[-1][0], None)) if arrows else None
         elif art == "bedingung":
             sign = condition_sign(boxes) if shows_symbol(boxes, aliases[symbol]) else None
-            sig = ChartSignal(symbol, sign[1], "schild", position=round(sign[0], 2)) if sign else None
+            sig = ChartSignal(symbol, sign[1], "schild", position=round(sign[0], 2), spot=(sign[0], None)) if sign else None
         elif art == "tabelle":
             side = table_position(boxes) if shows_symbol(boxes, aliases[symbol]) else None
             sig = ChartSignal(symbol, side, "tabelle") if side else None
@@ -400,5 +468,9 @@ def read_charts(img: np.ndarray, charts: list[str], aliases: dict[str, list[str]
             sig, reason = None, "zwei Charts widersprechen sich"
         elif out.get(symbol) and not sig:
             continue
-        out[symbol], info[symbol] = sig, {"tf": tf, "grund": reason}
+        if sig and sig.spot:  # vom Ausschnitt auf das ganze Bild umrechnen
+            sig.spot = (x0 + sig.spot[0] * (x1 - x0), None if sig.spot[1] is None else y0 + sig.spot[1] * (y1 - y0))
+        shown = shown_price(boxes, prices[symbol]) if prices else None
+        out[symbol], info[symbol] = sig, {"tf": tf, "grund": reason, "uhr": lag, "kurs": shown, "nah": bool(prices) and any(
+            c >= 0.6 and (m := re.search(NUM, t)) and (v := to_float(m[1])) and abs(v - prices[symbol]) / prices[symbol] < 0.0025 for t, c, *_ in boxes)}
     return out, info

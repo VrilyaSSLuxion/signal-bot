@@ -7,8 +7,11 @@ import time
 DEFAULTS = {
     "sl_tp": "stream",                               # stream (1:1, sonst bot) | bot | atr | prozent | mitte | eng | weit
     "tp_regel": "stream",                            # stream (so wie oben gewählt) | fest | mindestens (Chance-Risiko)
+    "tp_teile": "drittel",                           # nennt der Stream TP1, TP2, TP3: so wird die Position aufgeteilt
+    "ausgleich": False,                              # Kursunterschied zwischen Stream und Broker bei Einstieg, SL und TP ausgleichen
     "crv": 1.5,                                      # Chance-Risiko 1 : x, der TP liegt x-mal so weit weg wie der SL
     "ea_handeln": False,                             # Trades fremder Trading-Bots nachhandeln, sonst nur auf Papier messen
+    "stumm": False,                                  # Streams mit schlechter Trefferquote von selbst nur auf Papier
     "melden": True,                                  # kleines Fenster bei jedem neuen Signal
     "atr": {"tf": "M15", "periode": 14, "sl": 1.5, "tp": 2.0},   # Abstand = Faktor x ATR
     "prozent": {"sl": 1.0, "tp": 1.5},               # Abstand in Prozent vom Kurs
@@ -24,7 +27,8 @@ DEFAULTS = {
     "mehrfach": False,                               # neues Signal auch handeln, wenn schon ein Trade offen ist
     "max_trades": 5,                                 # höchstens so viele Bot-Trades gleichzeitig
     "max_spread": 50,                                # Spread höchstens so viel Prozent vom SL-Abstand
-    # Spreadfilter je Markt in Punkten, so wie MetaTrader den Spread anzeigt. 0 = aus
+    "spread_auto": True,                             # Spreadfilter mit den gemessenen Werten statt der eigenen
+    # Eigener Spreadfilter je Markt in Punkten, so wie MetaTrader den Spread anzeigt. 0 = aus
     "spreads": {"BTCUSD": 2000, "ETHUSD": 0, "XRPUSD": 0, "SOLUSD": 0, "ADAUSD": 0, "DOGEUSD": 0, "XAUUSD": 33},
     "zeit": {"an": False, "von": "10:00", "bis": "23:00"},   # nur in dieser Zeit neue Trades (Uhrzeit des PCs)
     "neustart": 12,                                  # alle x Stunden Programm und Streams frisch starten, 0 = nie
@@ -32,14 +36,15 @@ DEFAULTS = {
     "stall": 120,                                    # Sekunden ohne Bewegung, dann gilt ein Stream als eingefroren
     "durchschalten": False,                          # wartende Streams reihum kurz öffnen
     "nachholen": 10,                                 # später entdeckte Signale so viele Minuten lang noch handeln
-    "limit": False,                                  # ist der Kurs schon weg: Limit-Order am Einstieg des Streams
-    "limit_min": 60,                                 # so lange bleibt die Limit-Order liegen
+    "limit": False,                                  # ist der Kurs schlechter als der Einstieg des Streams: Limit-Order dort
+    "limit_min": 240,                                # so lange bleibt die Limit-Order liegen
     "magic": 251126,                                 # Hauptnummer
     "magic_stream": True,                            # Stream-Nummer zweistellig anhängen: 251126 + 03
 }
+TP_SPLITS = {"tp1": (1.0,), "drittel": (1 / 3, 1 / 3, 1 / 3), "70": (0.7, 0.15, 0.15), "50": (0.5, 0.3, 0.2)}
 # (kleinster, größter) erlaubter Wert, für Bedienfenster und Bot
 TP_RULES = ["stream", "fest", "mindestens"]
-LIMITS = {"martingale.faktor": (1.1, 3), "martingale.stufen": (1, 8), "martingale.max_verlust": (0.1, 10), "crv": (0.2, 20), "atr.periode": (2, 200), "atr.sl": (0.1, 20), "atr.tp": (0.1, 50), "prozent.sl": (0.05, 20),
+LIMITS = {"martingale.faktor": (1.1, 3), "martingale.stufen": (1, 20), "martingale.max_verlust": (0.1, 10), "crv": (0.2, 20), "atr.periode": (2, 200), "atr.sl": (0.1, 20), "atr.tp": (0.1, 50), "prozent.sl": (0.05, 20),
           "prozent.tp": (0.05, 50), "risiko": (0.05, 5), "risiko_usd": (1, 10_000), "spread": (0, 1_000_000), "neustart": (0, 168), "max_offen": (1, 60), "stall": (60, 900),
           "nachholen": (1, 120), "limit_min": (5, 1440), "lot": (0.01, 10), "magic": (1, 9_999_999),
           "min_streams": (1, 9), "max_trades": (1, 50), "max_spread": (5, 100)}
@@ -58,7 +63,10 @@ def clean(s: dict) -> dict:
     out["sl_tp"] = s.get("sl_tp") if s.get("sl_tp") in MODES else d["sl_tp"]
     out["tp_regel"] = s.get("tp_regel") if s.get("tp_regel") in TP_RULES else d["tp_regel"]
     out["crv"] = _number(s.get("crv"), "crv", d["crv"])
+    out["tp_teile"] = s.get("tp_teile") if s.get("tp_teile") in TP_SPLITS else d["tp_teile"]
+    out["ausgleich"], out["spread_auto"] = s.get("ausgleich") is True, s.get("spread_auto") is not False
     out["ea_handeln"] = s.get("ea_handeln") is True
+    out["stumm"] = s.get("stumm") is True
     out["melden"] = s.get("melden") is not False
     a, p = s.get("atr") or {}, s.get("prozent") or {}
     out["atr"] = {"tf": a.get("tf") if a.get("tf") in TIMEFRAMES else d["atr"]["tf"],
@@ -108,7 +116,7 @@ def in_hours(s: dict, now: float | None = None) -> bool:
 
 
 def coin(symbol: str) -> str:
-    return "Gold" if symbol.startswith("XAU") else symbol.removesuffix("USD")
+    return "XAU (Gold)" if symbol.startswith("XAU") else symbol.removesuffix("USD")
 
 
 def fmt(v: float | None) -> str:
@@ -126,6 +134,12 @@ def with_ratio(s: dict, direction: str, price: float, sl: float, tp: float) -> f
     if s["tp_regel"] == "mindestens":
         wanted = max(wanted, abs(tp - price))
     return price + (wanted if direction == "long" else -wanted)
+
+
+def shares(s: dict, n: int) -> list[float]:
+    """Anteile für n Take-Profits, zusammen 1."""
+    part = TP_SPLITS[s["tp_teile"]][:n]
+    return [x / sum(part) for x in part]
 
 
 def chain(symbol: str, streams: list[str]) -> tuple[str, str]:

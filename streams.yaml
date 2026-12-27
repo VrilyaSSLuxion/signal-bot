@@ -337,3 +337,66 @@ streams:
   zoom: 3
   kategorie: ea
   betreiber: gold queen ea
+- nr: 36
+  name: BTC Orderbuch + Liquidationen (K1m6a)
+  url: https://www.youtube.com/watch?v=Pr17vq1gbdA
+  charts: [BTCUSD]
+  timeframe: auto
+  kategorie: info
+  betreiber: info Pr17vq1gbdA
+  kanal: K1m6a
+  aktiv: true
+- nr: 37
+  name: BTC Orderbuch + Heatmap (LBOrderPulse)
+  url: https://www.youtube.com/watch?v=s1haZKOzV-0
+  charts: [BTCUSD]
+  timeframe: auto
+  kategorie: info
+  betreiber: info s1haZKOzV-0
+  kanal: LBOrderPulse
+  aktiv: true
+- nr: 38
+  name: BTC Orderflow + Liquidationen (Live Btc)
+  url: https://www.youtube.com/watch?v=LNyyiPVDSo0
+  charts: [BTCUSD]
+  timeframe: auto
+  kategorie: info
+  betreiber: info LNyyiPVDSo0
+  kanal: Live Btc
+  aktiv: true
+- nr: 39
+  name: BTC Orderbuch + Zonen (Forex Education)
+  url: https://www.youtube.com/watch?v=jkP1Sw7M2iU
+  charts: [BTCUSD]
+  timeframe: auto
+  kategorie: info
+  betreiber: info jkP1Sw7M2iU
+  kanal: Forex Education
+  aktiv: true
+- nr: 40
+  name: ETH Orderbuch-Heatmap (Forex Education)
+  url: https://www.youtube.com/watch?v=1FJOZGEnoPk
+  charts: [ETHUSD]
+  timeframe: auto
+  kategorie: info
+  betreiber: info 1FJOZGEnoPk
+  kanal: Forex Education
+  aktiv: true
+- nr: 41
+  name: ETH Orderbuch 8 Börsen (TraderDataHub)
+  url: https://www.youtube.com/watch?v=g7_wTk-Gk6Q
+  charts: [ETHUSD]
+  timeframe: auto
+  kategorie: info
+  betreiber: info g7_wTk-Gk6Q
+  kanal: TraderDataHub
+  aktiv: true
+- nr: 42
+  name: XRP Orderbuch-Heatmap (Forex Education)
+  url: https://www.youtube.com/watch?v=Y3LWrtgT4Tc
+  charts: [XRPUSD]
+  timeframe: auto
+  kategorie: info
+  betreiber: info Y3LWrtgT4Tc
+  kanal: Forex Education
+  aktiv: true

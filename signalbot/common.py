@@ -14,7 +14,7 @@ from .levels import clean
 ROOT = Path(__file__).resolve().parent.parent
 STATE_DIR = ROOT / "state"
 STATE_DIR.mkdir(exist_ok=True)
-VERSION = "V2"
+VERSION = "V3"
 RESTART_CODE = 42            # damit bittet der Bot um einen frischen Neustart
 
 PAUSE_FILE = STATE_DIR / "PAUSED"
@@ -30,6 +30,9 @@ FRESH_FILE = STATE_DIR / "NEUSTART"          # Knopf im Bedienfenster: Programm 
 RELOAD_FILE = STATE_DIR / "neu_laden.json"   # vom Bedienfenster: [Stream-Nummern] oder ["alle"]
 PREVIEW_DIR = STATE_DIR / "vorschau"         # Miniaturbilder, nur solange das Bedienfenster sie anfordert
 PREVIEW_FILE = STATE_DIR / "vorschau.json"   # {"ts": Anforderung, "gross": Stream-Nummer oder null}
+SPREAD_FILE = STATE_DIR / "spread.json"      # normaler Spread je Markt, schreibt signalbot.spread
+QUALITY_FILE = STATE_DIR / "qualitaet.json"  # welchem Stream 480p reicht
+PICTURE_DIR = STATE_DIR / "bilder"           # Screenshot zu jedem neuen Signal
 WATCH_LOG = STATE_DIR / "lesbar.jsonl"      # wann welcher Stream lesbar war, für den Backtest
 
 

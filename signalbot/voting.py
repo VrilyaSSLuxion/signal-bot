@@ -23,6 +23,8 @@ class Vote:
     entry: float | None = None
     sl: float | None = None
     tp: float | None = None
+    tps: list[float] = field(default_factory=list)     # alle Take-Profits des Streams
+    bild: str = ""                                     # Screenshot
 
 
 @dataclass
@@ -39,6 +41,8 @@ class Decision:
     tp_all: list[float] = field(default_factory=list)
     lead: str = ""                                     # bester zustimmender Stream
     pairs: list[tuple] = field(default_factory=list)   # (Stream, SL, TP1) der zustimmenden, bester Stream zuerst
+    targets: dict[str, list[float]] = field(default_factory=dict)  # Stream -> alle seine Take-Profits
+    bild: str = ""
 
 
 class SignalTracker:
@@ -114,6 +118,8 @@ class SignalTracker:
         for k in ("entry", "sl", "tp"):  # beim zweiten Lesen verpasste Werte vom ersten übernehmen
             if getattr(sig, k) is None:
                 setattr(sig, k, getattr(st["pending"], k))
+        if sig.tp == st["pending"].tp and len(st["pending"].tps) > len(sig.tps):
+            sig.tps = st["pending"].tps
         st["sig"], st["pending"], st["moved"] = sig, None, False
         self.late = st["late"]
         return True
@@ -203,5 +209,7 @@ class Voting:
                                 sorted(v.sl for v in pro if v.sl), sorted(v.tp for v in pro if v.tp),
                                 min(pro, key=lambda v: (-weights[v.stream], -v.ts)).stream,
                                 [(v.stream, v.sl, v.tp) for v in
-                                 sorted(pro, key=lambda v: (-weights[v.stream], -v.ts)) if v.sl and v.tp])
+                                 sorted(pro, key=lambda v: (-weights[v.stream], -v.ts)) if v.sl and v.tp],
+                                {v.stream: v.tps for v in pro if v.tps},
+                                min(pro, key=lambda v: (-weights[v.stream], -v.ts)).bild)
         return None

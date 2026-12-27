@@ -85,7 +85,7 @@ wait(.3)
 row = next(q for q in t.shown if q["id"])
 y = t.shown.index(row) * t.row_height + 5
 t.body.yview_moveto(0)
-t._click(E(x=t._edges()[11] + 5, y=y))
+t._click(E(x=t._edges()[12] + 5, y=y))
 assert written[-1] == ("neu_laden.json", [row["id"][0]]) or written[-1][1] == [row["id"][0]], written[-1]
 menu = dict(m for m in t.menu(row["id"]) if m)
 print("Menü:", list(menu))
@@ -95,6 +95,12 @@ menu["Pausieren"]()
 assert next(s for s in pool.all_streams() if s["nr"] == row["id"][0])["aktiv"] is False
 x.reload_problems()
 print("Problem-Streams:", x.tool_note["text"])
+# An und aus mit einem Klick auf den Haken
+tab("Streams bearbeiten"); wait(.5)
+box = x.pool_tree.bbox("5", "#2")
+x.switch_stream(E(x=box[0] + 5, y=box[1] + 5))
+assert next(s for s in pool.all_streams() if s["nr"] == 5)["aktiv"] is False and not x.f_on.get()
+x.fold("einstellungen", True)
 # Märkte einzeln
 for sym in ("BTCUSD", "ETHUSD"):
     x.choose_market(sym)

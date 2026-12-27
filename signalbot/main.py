@@ -10,8 +10,12 @@ from __future__ import annotations
 
 import argparse
 import shutil
+import statistics
+import subprocess
+import sys
 import threading
 import time
+from collections import deque
 
 import cv2
 import numpy as np
@@ -28,7 +32,8 @@ from .chart_feed import ChartFeed
 from .common import (FRESH_FILE, HISTORY_FILE, PAUSE_FILE, PREVIEW_DIR, PREVIEW_FILE, RELOAD_FILE, RESTART_CODE, SIGNALS_LOG, STATUS_FILE, STOP_FILE, TRADES_FILE, WATCH_LOG, append_jsonl,
                      load_config, load_switches, read_json, setup_logging, write_json)
 from .learner import Learner, SLTPBandit
-from .levels import chain, martingale_step, coin, fmt, in_hours, is_own, own_variants, trade_magic, with_ratio
+from .common import PICTURE_DIR, QUALITY_FILE, ROOT, SPREAD_FILE
+from .levels import chain, martingale_step, coin, fmt, in_hours, is_own, own_variants, shares, trade_magic, with_ratio
 from .netz import Meter
 from .pool import POOL_FILE, all_streams, check_all
 from .voting import TF_MINUTES, Decision, SignalTracker, Vote, Voting, level_variants
@@ -44,7 +49,13 @@ FIX_TRIES = 3              # 720p wählen, neu laden, noch einmal 720p. Erst dan
 ROTATE_SLOTS = 3           # so viele Plätze wechseln beim Durchschalten
 ROTATE_READS = 3           # so oft gelesen, dann ist der Nächste dran
 ROTATE_SECONDS = 150       # oder nach dieser Zeit ohne Ergebnis
-NEAR = 0.25                # Kurs höchstens so weit weg vom Einstieg (Anteil am SL-Abstand): gleich kaufen statt Limit-Order
+OLD_SECONDS = 180          # geht die Uhr im Stream mehr nach, ist er nicht live
+PRICE_OK = 0.004           # so nah am echten Kurs ist es derselbe Chart. Andere Börsen weichen etwa 0,1 % ab
+PRICE_BAD = 0.006          # weiter weg und trotzdem in Bewegung: vermutlich eine alte Aufzeichnung
+PROBES = 6                 # so oft muss ein Stream auch verkleinert richtig gelesen werden, dann reicht ihm 480p
+PROBE_SECONDS = 40         # Abstand zwischen diesen Proben, jede kostet Rechenzeit
+SPREAD_HOURS = 6           # so oft wird der normale Spread neu gemessen
+PICTURE_DAYS = 30          # so lange bleiben die Screenshots der Signale liegen
 LOW_MEMORY_SECONDS = 600   # so lange zu wenig Speicher: frisch starten, höchstens alle sechs Stunden
 FROZEN_TRIES = 4           # danach macht ein eingefrorener Stream Platz für einen wartenden
 PARK_SECONDS = 900         # und wird nach dieser Pause wieder versucht (ohne wartende: in diesem Abstand)
@@ -102,6 +113,18 @@ class Bot:
         self.reads: dict[str, int] = {}       # Name -> wie oft seit dem Öffnen gelesen, fürs Durchschalten
         self.visited: dict[str, float] = {}   # Name -> wann er beim Durchschalten zuletzt dran war
         self.net = Meter()
+        self.info: dict[str, dict] = {}       # Heatmap- und Orderbuch-Streams: nur online oder nicht, der Bot öffnet sie nicht
+        self.live: dict[str, dict] = {}       # Name -> ist der Stream wirklich live? Uhr und Kurs im Bild geprüft
+        self.basis: dict[tuple, deque] = {}   # (Stream, Symbol) -> Kursunterschied zum Broker
+        self.quality: dict[str, dict] = read_json(QUALITY_FILE, {})  # Name -> Proben, ob 480p reicht
+        self.low: dict[str, float] = {}       # Name -> seit wann auf 480p gestellt
+        self.last_probe = 0.0
+        self.spread_job: subprocess.Popen | None = None
+        self.spreads: dict[str, dict] = read_json(SPREAD_FILE, {}).get("maerkte", {})
+        self.last_spread = 0.0
+        for old in PICTURE_DIR.glob("*.jpg"):
+            if time.time() - old.stat().st_mtime > PICTURE_DAYS * 86400:
+                old.unlink(missing_ok=True)
         self.restart = False                  # True = Programm soll frisch starten
         self.started = time.time()
         self.low_since = 0.0
@@ -343,7 +366,7 @@ class Bot:
             self._rotate()
         while len(self.streams) > self.switches["max_offen"]:  # Einstellung wurde verkleinert
             self._pause_last()
-        known = [n for n in self.streams if n in self.sharp and n not in self.soft and now - self.progress[n]["opened"] > 45]
+        known = [n for n in self.streams if n in self.sharp and n not in self.soft and n not in self.low and now - self.progress[n]["opened"] > 45]
         blurred = [n for n in known if self.sharp[n] < SHARP]
         self.blur = {n: v for n, v in self.blur.items() if n in blurred or n not in known}  # wieder scharf: vergessen
         hopeless = [n for n in blurred if self.blur.get(n, (0, 0))[0] >= FIX_TRIES]
@@ -354,6 +377,7 @@ class Bot:
         if not (too_many and now - self.last_raise > RAISE_SECONDS):
             for name in fixable[:FIX_AT_ONCE]:
                 self._sharpen(name, now, reload=len(blurred) <= BLUR_SHARE * len(known))  # Neuladen kostet viel Leitung
+        self._save_data(now, rotating)
         calm = not self.loading or rotating  # beim Durchschalten lädt immer etwas
         if now - self.last_raise > RAISE_SECONDS and known and calm:
             if too_many:
@@ -419,10 +443,57 @@ class Bot:
             log.info("%s: Bild unscharf, 720p %s", name, "gewählt" if done else "ließ sich nicht wählen")
         self.blur[name] = (tries + 1, now)
 
+    def _probe_quality(self, name: str, frame: np.ndarray, prices: dict, found: dict) -> None:
+        """Reicht diesem Stream 480p? Das Bild verkleinern, noch einmal lesen und vergleichen. Das kostet kein Internet."""
+        q, now = self.quality.setdefault(name, {"gut": 0, "alle": 0}), time.time()
+        if "stufe" in q or now - self.last_probe < PROBE_SECONDS or self.sharp[name] < SHARP or not any(found.values()) or (
+                self.switches["durchschalten"] and name not in self._fixed()):
+            return
+        self.last_probe, s = now, self.streams[name]
+        small = cv2.resize(cv2.resize(frame, (854, 480), interpolation=cv2.INTER_AREA), frame.shape[1::-1], interpolation=cv2.INTER_LINEAR)
+        again, _ = read_charts(small, s["charts"], self.cfg["symbols"], s.get("bereiche"), s.get("art"), prices, s.get("zoom", 2.0))
+
+        def key(x):
+            return x and (x.direction, x.entry, x.sl, x.tp, x.tps)
+        q["alle"] += 1
+        q["gut"] += all(key(again.get(k)) == key(v) for k, v in found.items() if v)
+        if q["alle"] - q["gut"] >= 2:
+            q["stufe"] = 720
+        elif q["alle"] >= PROBES:
+            q["stufe"] = 480 if q["alle"] == q["gut"] else 720
+        if "stufe" in q:
+            log.info("%s: %dp reicht (%d von %d Proben mit 480p richtig gelesen)", name, q["stufe"], q["gut"], q["alle"])
+        write_json(QUALITY_FILE, self.quality)
+
+    def _save_data(self, now: float, rotating: bool) -> None:
+        """Einen dauerhaft offenen Stream auf 480p stellen, wenn ihm das reicht."""
+        fixed = self._fixed() if rotating else set(self.streams)
+        for name in [n for n in self.streams if n in fixed and n not in self.low and n not in self.loading]:
+            if self.quality.get(name, {}).get("stufe") == 480 and now - self.progress[name]["opened"] > 90 and now > self.quality[name].get("ab", 0):
+                done = self.browser.set_quality(name, "480P")
+                if done:
+                    self.low[name] = now
+                else:
+                    self.quality[name]["ab"] = now + 600  # Werbung im Weg: später noch einmal
+                other = next((n for n in self.streams if n not in self.low and n not in self.loading), None)
+                if done and other:  # YouTube merkt sich die letzte Wahl für neue Fenster, dort soll 720p stehen
+                    self.browser.set_quality(other)
+                self.browser.return_focus()
+                log.info("%s: 480p %s", name, "gewählt, das spart Internet" if done else "ließ sich nicht wählen")
+                return
+
+    def _back_to_720(self, name: str) -> None:
+        self.low.pop(name, None)
+        self.quality[name]["stufe"] = 720
+        write_json(QUALITY_FILE, self.quality)
+        self.browser.set_quality(name)
+        self.browser.return_focus()
+        log.info("%s: mit 480p nicht mehr lesbar, wieder 720p", name)
+
     def _drop(self, name: str, keep: bool = False) -> None:
         """Fenster schließen. keep = die gelesenen Signale merken, weil der Stream gleich wieder dran ist."""
         self.browser.close(name)
-        for d in (self.streams, self.readings, self.loading, self.progress, self.covered, self.tries, self.sharp, self.blur, self.reads, self.silent):
+        for d in (self.streams, self.readings, self.loading, self.progress, self.covered, self.tries, self.sharp, self.blur, self.reads, self.silent, self.live, self.low):
             d.pop(name, None)
         if not keep:
             self._forget(name)
@@ -450,6 +521,8 @@ class Bot:
             box["fehler"] = str(e)
 
     def _apply_pool(self, results: list[dict]) -> None:
+        self.info = {r["name"]: {"nr": r["nr"], "status": r["status"]} for r in results if r.get("kategorie") == "info"}
+        results = [r for r in results if r.get("kategorie") != "info"]
         closed = mt.closed_markets(self.cfg["symbols"])
         wanted = set(self.cfg["watch"]["symbols"]) - closed
         failed = sum(r["status"] == "fehler" for r in results)
@@ -493,10 +566,25 @@ class Bot:
         """True, wenn in keinem Markt des Streams der Spread gerade einen Trade zulässt."""
         for sym in set(r["charts"]) & set(self.cfg["watch"]["symbols"]):
             q, a = mt.bid_ask(sym), mt.atr(sym, self.risk["atr_period"], "M15")
-            most = self.switches["spreads"].get(sym, 0)
+            most = self._max_spread(sym)
             if q and a and 100 * (q[1] - q[0]) / (1.5 * a) <= self.switches["max_spread"] and not (most and mt.spread_points(sym) > most):
                 return False
         return True
+
+    def _max_spread(self, sym: str) -> int:
+        """Spreadfilter in Punkten: gemessener Vorschlag oder der eigene Wert. 0 = aus."""
+        own = self.switches["spreads"].get(sym, 0)
+        return self.spreads.get(sym, {}).get("vorschlag", own) if self.switches["spread_auto"] else own
+
+    def _measure_spreads(self) -> None:
+        """Alle paar Stunden im Hintergrund den normalen Spread messen."""
+        now = time.time()
+        if self.spread_job and self.spread_job.poll() is not None:
+            self.spread_job, self.spreads = None, read_json(SPREAD_FILE, {}).get("maerkte", {})
+        if self.spread_job is None and now - self.last_spread > 1800 and now - read_json(SPREAD_FILE, {}).get("ts", 0) > SPREAD_HOURS * 3600:
+            self.last_spread = now
+            self.spread_job = subprocess.Popen([sys.executable, "-m", "signalbot.spread"], cwd=ROOT, creationflags=(
+                subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS))
 
     def _open(self, r: dict) -> None:
         try:
@@ -509,6 +597,7 @@ class Bot:
         self.streams[r["name"]] = r
         self.sharp.pop(r["name"], None)
         self.reads.pop(r["name"], None)
+        self.low.pop(r["name"], None)
         self.loading[r["name"]] = time.time()
         now, old = time.time(), self.progress.get(r["name"], {})
         self.progress[r["name"]] = {"frame": old.get("frame") if old.get("frozen") else None, "since": now,
@@ -551,6 +640,74 @@ class Bot:
         """Sekunden bis zum nächsten Neuladen eines eingefrorenen Streams."""
         return max(REOPEN_SECONDS, self.switches["stall"]) if p["tries"] <= FROZEN_TRIES else PARK_SECONDS
 
+    def _is_live(self, name: str, info: dict, prices: dict, now: float) -> bool:
+        """Zeigt der Stream den Chart von jetzt? Zuerst zählt die Uhr im Bild, sonst der laufende Kurs.
+
+        Zeitzonen sind egal. Ist beides nicht lesbar, gilt der Stream weiter, die Anzeige sagt dann "unbekannt"."""
+        st = self.live.setdefault(name, {"art": "", "schlecht": 0, "falsch": [], "geladen": 0.0})
+        lags = [i["uhr"] for i in info.values() if i.get("uhr") is not None]
+        offs = {}
+        for sym, i in info.items():
+            if i.get("kurs") and prices.get(sym):
+                offs[sym] = (i["kurs"] - prices[sym]) / prices[sym]
+                if abs(offs[sym]) < PRICE_OK:
+                    self.basis.setdefault((name, sym), deque(maxlen=15)).append(prices[sym] - i["kurs"])
+        same = any(abs(o) < PRICE_OK for o in offs.values())
+        if lags:
+            lag = min(lags, key=abs)
+            half_hours = abs(lag - round(lag / 1800) * 1800) < 120  # dann ist eher die Zeitzone falsch gelesen
+            bad = abs(lag) > OLD_SECONDS and not (half_hours and same)
+            text = f"Uhr im Bild {abs(lag) / 60:.0f} Minuten {'zurück' if lag > 0 else 'voraus'}"
+        else:
+            # Ein einzelner falscher Kurs kann eine alte Kerze unter dem Mauszeiger sein. Eine Aufzeichnung bewegt sich
+            wrong = {i["kurs"] for s, i in info.items() if s in offs and abs(offs[s]) > PRICE_BAD}
+            near = any(i.get("nah") for i in info.values())  # irgendwo im Bild steht der echte Kurs von jetzt
+            by_clock = st["art"] == "Uhr" and now - st.get("ts", 0) < 1800  # die Uhr war vorhin richtig, das zählt mehr
+            st["falsch"] = [] if same or near or by_clock else (st["falsch"] + [v for v in wrong if v not in st["falsch"]])[-9:]
+            bad = len(st["falsch"]) >= 4
+            text = f"Kurs im Bild {100 * max(offs.values(), key=abs):+.1f} % daneben" if bad and offs else "Kurs passt nicht"
+        if not bad:
+            st["schlecht"] = 0
+            if lags or same:
+                st |= {"art": "Uhr" if lags else "Kurs", "ts": now}
+            return True
+        st["schlecht"] += 1
+        if st["schlecht"] >= 2:  # einmal kann ein Lesefehler sein, auch dann wird dieses Bild nicht benutzt
+            if st["art"] != "alt":
+                log.info("%s: NICHT LIVE, %s, zählt nicht mit", name, text)
+            st |= {"art": "alt", "text": text}
+            self._forget(name)
+        return False
+
+    def _picture(self, name: str, sym: str, tf: str, sig: ChartSignal, frame: np.ndarray, now: float) -> str:
+        """Screenshot zum Signal: Bild des Streams, oben die Werte, das Signal ist eingekreist."""
+        img, (h, w) = frame.copy(), frame.shape[:2]
+        if sig.spot:
+            x, amber = int(sig.spot[0] * w), (32, 160, 240)
+            if sig.spot[1] is None:  # nur die Lage von links nach rechts ist bekannt
+                for y0, y1 in ((0, 46), (h - 1, h - 47)):
+                    cv2.arrowedLine(img, (x, y0), (x, y1), amber, 4, cv2.LINE_AA, tipLength=0.4)
+            else:
+                cv2.ellipse(img, (x, int(sig.spot[1] * h)), (75, 30), 0, 0, 360, amber, 3, cv2.LINE_AA)
+        color = (115, 181, 34) if sig.direction == "long" else (77, 72, 229)
+        bar = np.full((40, w, 3), color, np.uint8)
+        values = "   ".join(f"{k} {fmt(v)}" for k, v in [("Einstieg", sig.entry), ("SL", sig.sl), *((f"TP{i}", t) for i, t in enumerate(sig.tps or [sig.tp], 1))] if v)
+        text = f"{sig.direction.upper()} {sym} {tf}   {time.strftime('%d.%m.%Y %H:%M:%S', time.localtime(now))}   Nr. {self._nr(name)}   {values}"
+        cv2.putText(bar, text.encode("ascii", "replace").decode(), (12, 27), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1, cv2.LINE_AA)
+        file = f"{time.strftime('%Y%m%d-%H%M%S', time.localtime(now))}_{self._nr(name)}_{sym}.jpg"
+        try:
+            PICTURE_DIR.mkdir(exist_ok=True)
+            (PICTURE_DIR / file).write_bytes(cv2.imencode(".jpg", np.vstack([bar, img]), [cv2.IMWRITE_JPEG_QUALITY, 90])[1].tobytes())
+        except OSError as e:
+            log.warning("Screenshot nicht gespeichert: %s", e)
+            return ""
+        return file
+
+    def _offset(self, name: str, sym: str) -> float:
+        """Um so viel liegt der Broker über (plus) oder unter dem Kurs des Streams. 0 = unbekannt oder ausgeschaltet."""
+        seen = self.basis.get((name, sym), ())
+        return statistics.median(seen) if self.switches["ausgleich"] and len(seen) >= 3 else 0.0
+
     def _read_stream(self, name: str, closed: set[str]) -> None:
         s, now = self.streams[name], time.time()
         frame = self.browser.frame(name)
@@ -581,6 +738,14 @@ class Bot:
         prices = {sym: sum(q) / 2 for sym in self.cfg["symbols"] if (q := mt.bid_ask(sym))}
         found, info = read_charts(frame, s["charts"], self.cfg["symbols"], s.get("bereiche"), s.get("art"), prices,
                                   s.get("zoom", 2.0))
+        if not self._is_live(name, info, prices, now):
+            st = self.live[name]
+            self.readings[name] = {"nr": s["nr"], "stand": "nicht live: " + st["text"] if st["art"] == "alt" else "Uhr oder Kurs wird geprüft",
+                                   "ts": now, "live": st["art"]}
+            if st["art"] == "alt" and now - st["geladen"] > 900:  # vielleicht hängt nur unser Fenster hinterher
+                st["geladen"] = now
+                self._open(s)
+            return
         fixed = None if s["timeframe"] == "auto" else s["timeframe"]
         if any(i["tf"] and i["tf"] != fixed for i in info.values()):
             self.changing.add(name)  # dann gilt nur noch, was wirklich in der Kopfzeile steht
@@ -602,13 +767,26 @@ class Bot:
             self.seen[(name, sym, tf)] = now
             if self.tracker.update(f"{name}|{tf}", sym, sig, now):
                 self.last_new[(name, sym, tf)] = shown[sym]["neu"] = now
-                self._on_signal(Vote(name, s["betreiber"], tf, sym, sig.direction, now, sig.entry, sig.sl, sig.tp), self.tracker.late)
+                late, up = self.tracker.late, self._offset(name, sym)
+                bild = self._picture(name, sym, tf, sig, frame, now)
+                entry, sl, tp = (v and v + up for v in (sig.entry, sig.sl, sig.tp))
+                if up:
+                    log.info("%s: Broker liegt %+.6g neben dem Stream, Einstieg, SL und TP verschoben", name, up)
+                self._on_signal(Vote(name, s["betreiber"], tf, sym, sig.direction, now, entry, sl, tp, [t + up for t in sig.tps], bild), late)
         self.reads[name] = self.reads.get(name, 0) + 1
         good = any("richtung" in c for c in shown.values())
+        if name in self.low and not good and now - self.low[name] > 30 and self.quality.get(name, {}).get("stufe") == 480:
+            self.quality[name]["leer"] = self.quality[name].get("leer", 0) + 1
+            if self.quality[name]["leer"] >= 5:
+                self._back_to_720(name)
+        elif good:
+            self.quality.get(name, {}).pop("leer", None)
+            if name in self.streams and name not in self.low:
+                self._probe_quality(name, frame, prices, found)
         empty = any(i["grund"] in ("keine offene Position", "gerade nicht in der Liste") for i in info.values())
         self._watch_silence(name, good or empty, now)
         self.readings[name] = {"nr": s["nr"], "stand": "gelesen" if good else "kein Signal erkennbar (evtl. Werbung)",
-                               "ts": now, "charts": shown}
+                               "ts": now, "charts": shown, "live": self.live[name]["art"]}
 
     def _watch_silence(self, name: str, good: bool, now: float) -> None:
         """Lange kein lesbares Signal: vielleicht hängt Werbung oder ein Hinweis fest, dann hilft neu laden."""
@@ -635,11 +813,11 @@ class Bot:
         if self.cfg["learning"]["shadow_trades"] and late <= 60 * self.switches["nachholen"]:
             self._open_shadow(v)
         entry = None
-        if self.switches["min_streams"] == 1 and not self.learner.streams.muted(v.stream):
+        if self.switches["min_streams"] == 1:
             levels = bool(v.sl and v.tp)
             entry = self._on_decision(Decision(v.symbol, v.direction, v.timeframe, [v.stream], 1.0, v.entry, v.sl, v.tp,
                                        [v.sl] if v.sl else [], [v.tp] if v.tp else [], v.stream,
-                                       [(v.stream, v.sl, v.tp)] if levels else []), v.ts, late)
+                                       [(v.stream, v.sl, v.tp)] if levels else [], {v.stream: v.tps}, v.bild), v.ts, late)
         if entry and entry["demo"]:
             result = f"Demo-Trade offen, {entry['lot']:g} Lot"
         elif entry and entry["status"] == "wartet":
@@ -651,7 +829,7 @@ class Bot:
         self.signals = (self.signals + [{
             "ts": v.ts, "nr": self._nr(v.stream), "stream": v.stream, "symbol": v.symbol, "richtung": v.direction,
             "entry": entry["entry"] if entry else v.entry, "sl": entry["sl"] if entry else v.sl,
-            "tp": entry["tp"] if entry else v.tp, "ergebnis": result}])[-30:]
+            "tp": entry["tp"] if entry else v.tp, "ergebnis": result, "bild": v.bild}])[-30:]
 
     def _open_shadow(self, v: Vote) -> None:
         q, a = mt.bid_ask(v.symbol), mt.atr(v.symbol, self.risk["atr_period"], v.timeframe)
@@ -661,7 +839,7 @@ class Bot:
         sl, tp = SLTPBandit.levels(SHADOW_ARM, v.direction, price, a)
         self.trades["shadow"].append({"stream": v.stream, "symbol": v.symbol, "direction": v.direction,
                                       "price": price, "sl": sl, "tp": tp, "ts": time.time()})
-        self._remember("einzel", v.symbol, v.direction, [v.stream], price, sl, tp, SHADOW_ARM)
+        self._remember("einzel", v.symbol, v.direction, [v.stream], price, sl, tp, SHADOW_ARM)["bild"] = v.bild
 
     def _paper_decision(self, d: Decision) -> None:
         """Jede SL/TP-Variante derselben Abstimmung auf Papier mitlaufen lassen, um sie fair zu vergleichen."""
@@ -754,18 +932,15 @@ class Bot:
         market = price = q[1] if d.direction == "long" else q[0]
         arm, sl, tp = self._levels(d, price, a)
         way = ""  # leer = sofort, "limit" = Limit-Order am Einstieg des Streams, sonst der Grund für keinen Trade
-        if late:
-            if self.switches["limit"] and d.entry and abs(d.entry - price) / price <= self.risk["max_entry_deviation"]:
-                gone = (1 if d.direction == "long" else -1) * (price - d.entry)  # so weit ist der Kurs schon weggelaufen
-                arm, sl, tp = self._levels(d, d.entry, a)
-                if gone > NEAR * abs(d.entry - sl):
-                    way, price = "limit", d.entry
-                else:
-                    arm, sl, tp = self._levels(d, price, a)
-            elif late > 60 * self.switches["nachholen"]:
-                way = f"Signal zu alt (bis {late / 60:.0f} min)"
-            if way in ("", "limit") and (hit := mt.touched(d.symbol, late, d.direction, sl, tp)):
-                way = f"{hit} war schon erreicht"
+        if self.switches["limit"] and d.entry and abs(d.entry - price) / price <= self.risk["max_entry_deviation"]:
+            if (1 if d.direction == "long" else -1) * (sum(q) / 2 - d.entry) > 0:  # Kurs schlechter als im Stream
+                way, price = "limit", d.entry
+                arm, sl, tp = self._levels(d, price, a)
+        elif late > 60 * self.switches["nachholen"]:
+            way = f"Signal zu alt (bis {late / 60:.0f} min)"
+        goals = self._targets(d, arm, sl, tp)
+        if late and way in ("", "limit") and (hit := mt.touched(d.symbol, late, d.direction, sl, goals[-1])):
+            way = f"{hit} war schon erreicht"
         append_jsonl(SIGNALS_LOG, {"abstimmung": vars(d), "ts": now, "mt5_ts": mt.server_time(d.symbol),
                                    "preis": price, "variante": arm, "sl": sl, "tp": tp})
         self.feed.decision(d, price, sl, tp)
@@ -779,17 +954,58 @@ class Bot:
         if not late:
             self._paper_decision(d)  # läuft immer mit, daraus lernt der Bot
         entry = self._remember("gemeinsam", d.symbol, d.direction, d.streams, price, sl, tp, arm)
+        entry["bild"] = d.bild
+        if len(goals) > 1:
+            entry["tps"] = goals
         if way not in ("", "limit"):
             entry["hinweis"] = way
             entry |= {"status": "ausgelassen", "ende": now}  # auch auf Papier nicht verfolgen, der Verlauf ist schon bekannt
             log.info("%s: %s übersprungen", way, d.symbol)
         else:
-            self._execute(d, price, arm, sl, tp, entry, market if way else None)
+            self._execute(d, price, arm, sl, goals, entry, market if way else None)
             if way and entry["status"] == "läuft":  # Limit nicht gesetzt: auf Papier gäbe es keinen ehrlichen Einstieg
                 entry |= {"status": "ausgelassen", "ende": now}
         return entry
 
-    def _execute(self, d: Decision, price: float, arm: str, sl: float, tp: float, entry: dict, market: float | None = None) -> None:
+    def _targets(self, d: Decision, arm: str, sl: float, tp: float) -> list[float]:
+        """Alle Take-Profits, auf die die Position verteilt wird. Nur wenn SL und TP genau vom Stream kommen."""
+        if arm == "stream" and self.switches["tp_teile"] != "tp1":
+            lead = next((s for s, a, b in d.pairs if (a, b) == (sl, tp)), "")
+            goals = d.targets.get(lead, [])[:3]
+            if len(goals) > 1 and goals[0] == tp:
+                return goals
+        return [tp]
+
+    def _place(self, d: Decision, sl: float, goals: list[float], lot: float | None, risk: float, distance: float, order) -> dict:
+        """Eine Order je Take-Profit, alle zusammen mit dem eingestellten Risiko. order(tp, lot, risiko) schickt sie ab.
+
+        Rückgabe wie bei einer einzelnen Order, dazu "teile" mit den einzelnen Nummern."""
+        if len(goals) == 1:
+            return order(goals[0], lot, risk)
+        volume = mt.size(d.symbol, distance, risk, lot)["volume"]
+        parts = [(tp, v) for tp, v in zip(goals, mt.split(d.symbol, volume, shares(self.switches, len(goals)))) if v > 0]
+        if len(parts) < 2:  # zu klein zum Teilen
+            return order(goals[0], lot, risk)
+        done, error = [], ""
+        for tp, v in parts:
+            res = order(tp, v, risk)
+            if "error" in res:
+                error = res["error"]
+                break
+            done.append({**res, "tp": tp})
+        if not done:
+            return {"error": error}
+        if error:
+            self._notify(f"Nur {len(done)} von {len(parts)} Teilen von {coin(d.symbol)} ausgeführt: {error}")
+        volume = round(sum(x["volume"] for x in done), 8)
+        return done[0] | {"volume": volume, "risk_money": sum(x["risk_money"] for x in done), "teile": done,
+                          "price": sum(x["price"] * x["volume"] for x in done) / volume}
+
+    @staticmethod
+    def _tickets(t: dict) -> list[int]:
+        return [p["position"] for p in t.get("teile", [t])]
+
+    def _execute(self, d: Decision, price: float, arm: str, sl: float, goals: list[float], entry: dict, market: float | None = None) -> None:
         """market gesetzt = Limit-Order bei price, der Kurs steht gerade bei market."""
         if not self.cfg["trading"]["enabled"]:
             log.info("Messmodus: %s %s wird nur auf Papier verfolgt", d.direction, d.symbol)
@@ -804,20 +1020,25 @@ class Bot:
         if off.issuperset(d.streams):
             entry["hinweis"] = "Stream steht auf „nur Papier“"
             return
+        if self.switches["stumm"] and all(self.learner.streams.muted(n) for n in d.streams):
+            entry["hinweis"] = f"stummgeschaltet, nur {100 * self.learner.streams.weight(d.streams[0]):.0f} % Treffer"
+            return
         if not in_hours(self.switches):
             entry["hinweis"] = "außerhalb der Handelszeit"
             return
         single = len(d.streams) == 1
         for t in [t for t in self.trades["limit"] if t["symbol"] == d.symbol and t["streams"] == d.streams]:
             self._cancel_limit(t, "neues Signal")
-        tickets = {t["position"] for t in self.trades["open"]}  # auch Trades mit einer früheren Magic Number
+        tickets = {n for t in self.trades["open"] for n in self._tickets(t)}  # auch Trades mit einer früheren Magic Number
         positions = [p for p in mt.positions() if p.ticket in tickets or is_own(self.switches, p.magic)]
         if single:  # jeder Stream darf je Markt einen eigenen Trade haben
             busy = any(t["symbol"] == d.symbol and t["streams"] == d.streams for t in self.trades["open"])
         else:
             busy = any(p.symbol == d.symbol for p in positions)
         busy = busy and not self.switches["mehrfach"]
-        if busy or len(positions) + len(self.trades["limit"]) >= self.switches["max_trades"]:
+        there = {p.ticket for p in positions}  # eine auf TP1 bis TP3 verteilte Position zählt als ein Trade
+        count = sum(bool(there & set(self._tickets(t))) for t in self.trades["open"]) + len(there - tickets) + len(self.trades["limit"])
+        if busy or count >= self.switches["max_trades"]:
             entry["hinweis"] = "schon ein Trade offen" if busy else "Höchstzahl offener Trades erreicht"
             log.info("%s: %s übersprungen", entry["hinweis"], d.symbol)
             return
@@ -831,7 +1052,7 @@ class Bot:
             entry["hinweis"] = f"Spread zu groß ({share:.0f} % vom SL-Abstand)"
             log.info("%s: %s übersprungen", entry["hinweis"], d.symbol)
             return
-        most, points = self.switches["spreads"].get(d.symbol, 0), mt.spread_points(d.symbol)
+        most, points = self._max_spread(d.symbol), mt.spread_points(d.symbol)
         if most and points > most:
             entry["hinweis"] = f"Spread {points} Punkte, erlaubt {most}"
             log.info("%s: %s übersprungen", entry["hinweis"], d.symbol)
@@ -844,24 +1065,25 @@ class Bot:
         magic = trade_magic(self.switches, self._nr(lead))
         step, lot, risk = self._trade_size(d, abs(price - sl))
         if market is not None:
-            self._place_limit(d, price, arm, sl, tp, entry, magic, step, lot, risk)
+            self._place_limit(d, price, arm, sl, goals, entry, magic, step, lot, risk)
             return
-        res = mt.place_market(d.symbol, d.direction, sl, tp, risk, magic,
-                              self.cfg["mt5"]["deviation"], "SignalBot " + "+".join(f"S{n}" for n in entry["nr"]),
-                              lot)
+        comment = "SignalBot " + "+".join(f"S{n}" for n in entry["nr"])
+        res = self._place(d, sl, goals, lot, risk, abs(price - sl), lambda tp, v, share: mt.place_market(
+            d.symbol, d.direction, sl, tp, share, magic, self.cfg["mt5"]["deviation"], comment, v))
         if "error" in res:
             entry["hinweis"] = res["error"]
             self._notify(f"Trade {d.direction} {coin(d.symbol)} nicht ausgeführt: {res['error']}")
             return
-        self._notify(f"DEMO-Trade {d.direction} {coin(d.symbol)}, {res['volume']} Lot{f' (Martingale Stufe {step})' if step else ''}, Magic {magic}, Streams: {', '.join(d.streams)}")
+        self._notify(f"DEMO-Trade {d.direction} {coin(d.symbol)}, {res['volume']} Lot{f' auf {len(res["teile"])} Ziele' if "teile" in res else ''}{f' (Martingale Stufe {step})' if step else ''}, Magic {magic}, Streams: {', '.join(d.streams)}")
         entry |= {"demo": True, "position": res["position"], "lot": res["volume"], "stufe": step, "magic": magic, "entry": res["price"]}
         self.trades["open"].append({**res, "symbol": d.symbol, "direction": d.direction, "arm": arm,
-                                    "magic": magic, "stufe": step, "streams": d.streams, "sl": sl, "tp": tp, "ts": time.time()})
+                                    "magic": magic, "stufe": step, "streams": d.streams, "sl": sl, "tp": goals[0], "ts": time.time()})
 
-    def _place_limit(self, d: Decision, price: float, arm: str, sl: float, tp: float, entry: dict, magic: int, step: int,
+    def _place_limit(self, d: Decision, price: float, arm: str, sl: float, goals: list[float], entry: dict, magic: int, step: int,
                      lot: float | None, risk: float) -> None:
-        res = mt.place_limit(d.symbol, d.direction, price, sl, tp, risk, magic,
-                             "SignalBot " + "+".join(f"S{n}" for n in entry["nr"]), lot, self.switches["limit_min"])
+        comment = "SignalBot " + "+".join(f"S{n}" for n in entry["nr"])
+        res = self._place(d, sl, goals, lot, risk, abs(price - sl), lambda tp, v, share: mt.place_limit(
+            d.symbol, d.direction, price, sl, tp, share, magic, comment, v, self.switches["limit_min"]))
         if "error" in res:
             entry["hinweis"] = res["error"]
             self._notify(f"Limit-Order {d.direction} {coin(d.symbol)} nicht möglich: {res['error']}")
@@ -869,32 +1091,42 @@ class Bot:
         self._notify(f"Limit-Order {d.direction} {coin(d.symbol)} bei {fmt(price)}, {res['volume']} Lot, Streams: {', '.join(d.streams)}")
         entry |= {"status": "wartet", "order": res["order"], "lot": res["volume"], "stufe": step, "magic": magic}
         self.trades["limit"].append({**res, "symbol": d.symbol, "direction": d.direction, "arm": arm, "magic": magic, "stufe": step,
-                                     "streams": d.streams, "sl": sl, "tp": tp, "ts": time.time()})
+                                     "streams": d.streams, "sl": sl, "tp": goals[0], "ts": time.time()})
 
     def _cancel_limit(self, t: dict, why: str) -> None:
         """Löschen. Ob das geklappt hat oder die Order noch schnell ausgeführt wurde, sieht _check_limits danach."""
         t["grund"] = why
-        mt.cancel_order(t["order"])
+        for p in t.get("teile", [t]):
+            mt.cancel_order(p["order"])
 
     def _check_limits(self) -> None:
         """Limit-Orders: ausgeführt -> normaler Trade. Abgelaufen, TP schon erreicht oder Handelszeit vorbei -> weg."""
         waiting = []
         for t in self.trades["limit"]:
-            state, position, price = mt.order_state(t["order"])
+            parts = t.get("teile", [t])
+            states = [mt.order_state(p["order"]) for p in parts]
+            names = {s[0] for s in states}
             entry = next((e for e in self.trades["verlauf"] if e.get("order") == t["order"]), {})
-            if state == "offen":
-                self.trades["open"].append({k: v for k, v in t.items() if k not in ("order", "grund")} | {
-                    "position": position, "price": price, "ts": time.time()})
-                entry |= {"status": "läuft", "demo": True, "position": position, "entry": price}
-                self._notify(f"Limit-Order ausgeführt: {t['direction']} {coin(t['symbol'])}, {t['volume']} Lot bei {fmt(price)}")
-            elif state == "weg":
+            if "offen" in names and names <= {"offen", "weg"}:
+                done = [{**p, "position": n, "price": x} for p, (s, n, x) in zip(parts, states) if s == "offen"]
+                volume = round(sum(p["volume"] for p in done), 8)
+                price = sum(p["price"] * p["volume"] for p in done) / volume
+                t = {k: v for k, v in t.items() if k not in ("order", "grund", "teile")} | {
+                    "position": done[0]["position"], "price": price, "volume": volume, "ts": time.time()}
+                if len(parts) > 1:
+                    t |= {"teile": done, "risk_money": sum(p["risk_money"] for p in done)}
+                self.trades["open"].append(t)
+                entry |= {"status": "läuft", "demo": True, "position": t["position"], "entry": price, "lot": volume}
+                self._notify(f"Limit-Order ausgeführt: {t['direction']} {coin(t['symbol'])}, {volume} Lot bei {fmt(price)}")
+            elif names == {"weg"}:
                 entry |= {"status": "ausgelassen", "ende": time.time(), "hinweis": "Limit gelöscht: " + t.get("grund", "Zeit abgelaufen")}
             elif time.time() - t["ts"] < 3 * 86400:  # nach Tagen immer noch unklar: vergessen
                 waiting.append(t)
                 q, sign = mt.bid_ask(t["symbol"]), 1 if t["direction"] == "long" else -1
-                if state == "wartet" and q and sign * ((q[0] if sign > 0 else q[1]) - t["tp"]) >= 0:
+                last = parts[-1].get("tp", t["tp"])  # erst wenn auch das letzte Ziel erreicht ist, ist das Signal vorbei
+                if "wartet" in names and q and sign * ((q[0] if sign > 0 else q[1]) - last) >= 0:
                     self._cancel_limit(t, "TP schon erreicht")
-                elif state == "wartet" and not in_hours(self.switches):
+                elif "wartet" in names and not in_hours(self.switches):
                     self._cancel_limit(t, "Handelszeit vorbei")
         self.trades["limit"] = waiting
 
@@ -915,18 +1147,25 @@ class Bot:
     def _check_closed(self) -> None:
         still_open = []
         for t in self.trades["open"]:
-            res = mt.closed_result(t["position"])
-            if res is None:
+            parts = t.get("teile", [t])
+            ends = [mt.closed_result(p["position"]) for p in parts]
+            mine = [e for e in self.trades["verlauf"] if e.get("position") == t["position"]]
+            hits = sum(x is not None and x["grund"] == "TP" for x in ends)
+            if None in ends:
                 still_open.append(t)
+                if hits > t.get("ziele", 0):
+                    t["ziele"] = hits
+                    for e in mine:
+                        e["ziele"] = hits
+                    self._notify(f"TP{hits} erreicht: {t['direction']} {coin(t['symbol'])}, {sum(x['pnl'] for x in ends if x):+.2f}, der Rest läuft weiter")
                 continue
-            pnl = res["pnl"]
+            pnl, last = sum(x["pnl"] for x in ends), max(ends, key=lambda x: x["ts"])
             r = pnl / t["risk_money"] if t["risk_money"] else 0.0
-            for e in self.trades["verlauf"]:
-                if e.get("position") == t["position"]:
-                    e |= {"status": res["grund"], "ende": res["ts"], "ende_preis": res["preis"], "geld": round(pnl, 2),
-                          "R": round(r, 2)}
+            why = f"TP{hits}, Rest {last['grund']}" if 0 < hits < len(ends) else last["grund"]
+            for e in mine:
+                e |= {"status": why, "ende": last["ts"], "ende_preis": last["preis"], "geld": round(pnl, 2), "R": round(r, 2)}
             self.trades["closed"].append({**t, "pnl": pnl, "R": round(r, 3), "closed_ts": time.time()})
-            self._notify(f"Trade geschlossen {t['direction']} {t['symbol']}: {pnl:.2f} ({r:.2f} R)")
+            self._notify(f"Trade geschlossen {t['direction']} {t['symbol']}: {pnl:.2f} ({r:.2f} R), {why}")
         self.trades["open"] = still_open
 
     # ---------- Schleife ----------
@@ -949,7 +1188,7 @@ class Bot:
         self.seen = {k: ts for k, ts in self.seen.items() if now - ts < 900}
         watching = [{"stream": n, "operator": self.streams[n]["betreiber"], "timeframe": tf, "symbol": sym}
                     for n, sym, tf in self.seen
-                    if n in self.streams and not learner.muted(n) and sym not in closed]
+                    if n in self.streams and not (self.switches["stumm"] and learner.muted(n)) and sym not in closed]
         state = (tuple(sorted(tuple(w.values()) for w in watching)), int(now // 300))
         if state != self.last_watch:  # bei jeder Änderung und spätestens alle 5 Minuten
             append_jsonl(WATCH_LOG, {"ts": now, "lesbar": watching})
@@ -969,10 +1208,12 @@ class Bot:
 
     def _open_positions(self) -> list[dict]:
         """Offene Trades des Bots mit Lot und Floating, für das Bedienfenster."""
-        mine = {t["position"]: t for t in self.trades["open"]}
-        return [{"position": p.ticket, "symbol": p.symbol, "richtung": mine[p.ticket]["direction"], "lot": p.volume,
-                 "floating": round(p.profit + p.swap, 2), "streams": mine[p.ticket]["streams"], "ts": mine[p.ticket]["ts"]}
-                for p in mt.positions() if p.ticket in mine]
+        there, out = {p.ticket: p for p in mt.positions()}, []
+        for t in self.trades["open"]:
+            if ps := [there[n] for n in self._tickets(t) if n in there]:
+                out.append({"position": t["position"], "symbol": t["symbol"], "richtung": t["direction"], "lot": round(sum(p.volume for p in ps), 8),
+                            "floating": round(sum(p.profit + p.swap for p in ps), 2), "streams": t["streams"], "ts": t["ts"]})
+        return out
 
     def _write_status(self) -> None:
         self.last_status = time.time()
@@ -983,9 +1224,12 @@ class Bot:
         closed = mt.closed_markets(self.cfg["symbols"])
         weights = self.learner.streams.weights(self.streams)
         ready = [n for n in self.streams if n in self.sharp and n not in self.loading]
-        self.net.measure(len(ready) if len(ready) > 3 and all(self.sharp[n] >= SHARP or n in self.soft for n in ready) else 0)
+        self.net.measure(len(ready) if len(ready) > 3 and all(self.sharp[n] >= SHARP or n in self.soft or n in self.low for n in ready) else 0)
         write_json(STATUS_FILE, {"ts": time.time(), "handelszeit": in_hours(self.switches), "limits": len(self.trades["limit"]),
                                  "internet": self.net.report() | {"offen": len(self.streams), "grenze": self._places(), "warten": len(self.queue)},
+                                 "info": self.info, "spreads": self.spreads, "sparsam": len(self.low),
+                                 "abweichung": {s: statistics.median(v) for s in self.cfg["symbols"] if (v := [
+                                     statistics.median(d) for (n, x), d in self.basis.items() if x == s and len(d) >= 3])},
                                  "gestartet": self.started, "konto": mt.account(), "meldungen": self.messages,
                                  "fensterschutz": self.switches["fensterschutz"],
                                  "symbole": self.cfg["watch"]["symbols"], 
@@ -1048,6 +1292,7 @@ class Bot:
                         self._commands()
                         time.sleep(1)
                     self._heal()
+                    self._measure_spreads()
                     errors = 0
                 except mt.NotDemoAccount:
                     raise  # Schutz: ohne Demo-Konto sofort Schluss

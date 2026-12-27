@@ -79,7 +79,7 @@ def decisions(votes: list[dict], watch: list[dict], cfg: dict) -> list[tuple]:
     """Abstimmung mit den Einstellungen aus cfg nachspielen -> [(Decision, Serverzeit)]"""
     voting, times, out = Voting(cfg), [w["ts"] for w in watch], []
     for r in votes:
-        voting.add(Vote(**{k: r[k] for k in Vote.__dataclass_fields__}))
+        voting.add(Vote(**{k: r[k] for k in Vote.__dataclass_fields__ if k in r}))
         i = bisect_right(times, r["ts"] + 1) - 1
         readable = list(watch[i]["lesbar"]) if i >= 0 else []
         for v in voting.votes.values():  # wer gerade ein Signal gab, war sicher lesbar
