@@ -35,8 +35,11 @@ DEFAULTS = {
     "max_offen": 35,                                 # höchstens so viele Streams gleichzeitig, das Internet kann weniger erlauben
     "stall": 120,                                    # Sekunden ohne Bewegung, dann gilt ein Stream als eingefroren
     "durchschalten": False,                          # wartende Streams reihum kurz öffnen
+    "fest": 2,                                       # so viele Streams bleiben beim Durchschalten immer offen, M1 zuerst
+    "pruefen": 5,                                    # die anderen werden so oft geprüft (Minuten)
     "nachholen": 10,                                 # später entdeckte Signale so viele Minuten lang noch handeln
-    "limit": False,                                  # ist der Kurs schlechter als der Einstieg des Streams: Limit-Order dort
+    "limit": "markt",                                # ist der Kurs schlechter als der Einstieg des Streams: Limit-Order dort
+    "markt_bis": 30,                                 # bei "nah": bis so viel % des Weges zum TP1 noch zum Marktpreis
     "limit_min": 240,                                # so lange bleibt die Limit-Order liegen
     "magic": 251126,                                 # Hauptnummer
     "magic_stream": True,                            # Stream-Nummer zweistellig anhängen: 251126 + 03
@@ -45,8 +48,8 @@ TP_SPLITS = {"tp1": (1.0,), "drittel": (1 / 3, 1 / 3, 1 / 3), "70": (0.7, 0.15, 
 # (kleinster, größter) erlaubter Wert, für Bedienfenster und Bot
 TP_RULES = ["stream", "fest", "mindestens"]
 LIMITS = {"martingale.faktor": (1.1, 3), "martingale.stufen": (1, 20), "martingale.max_verlust": (0.1, 10), "crv": (0.2, 20), "atr.periode": (2, 200), "atr.sl": (0.1, 20), "atr.tp": (0.1, 50), "prozent.sl": (0.05, 20),
-          "prozent.tp": (0.05, 50), "risiko": (0.05, 5), "risiko_usd": (1, 10_000), "spread": (0, 1_000_000), "neustart": (0, 168), "max_offen": (1, 60), "stall": (60, 900),
-          "nachholen": (1, 120), "limit_min": (5, 1440), "lot": (0.01, 10), "magic": (1, 9_999_999),
+          "prozent.tp": (0.05, 50), "risiko": (0.05, 5), "risiko_usd": (1, 10_000), "spread": (0, 1_000_000), "neustart": (0, 168), "max_offen": (1, 60), "stall": (60, 900), "fest": (0, 20), "pruefen": (1, 120),
+          "nachholen": (1, 120), "limit_min": (5, 1440), "markt_bis": (1, 95), "lot": (0.01, 10), "magic": (1, 9_999_999),
           "min_streams": (1, 9), "max_trades": (1, 50), "max_spread": (5, 100)}
 TIMEFRAMES = ["M1", "M5", "M15", "M30", "H1", "H4"]
 MODES = ["stream", "bot", "atr", "prozent", "mitte", "eng", "weit"]
@@ -84,9 +87,10 @@ def clean(s: dict) -> dict:
     spreads, z = s.get("spreads") or {}, s.get("zeit") or {}
     out["spreads"] = {k: int(_number(spreads.get(k), "spread", v)) for k, v in d["spreads"].items()}
     out["zeit"] = {"an": z.get("an") is True, **{k: clock(z.get(k)) or d["zeit"][k] for k in ("von", "bis")}}
-    for k in ("neustart", "max_offen", "stall", "nachholen", "limit_min"):
+    for k in ("neustart", "max_offen", "stall", "nachholen", "limit_min", "fest", "pruefen", "markt_bis"):
         out[k] = int(_number(s.get(k), k, d[k]))
-    out["durchschalten"], out["limit"] = s.get("durchschalten") is True, s.get("limit") is True
+    out["durchschalten"], way = s.get("durchschalten") is True, s.get("limit")
+    out["limit"] = way if way in ("limit", "markt", "nah") else "limit" if way is True else "markt"  # bis V3.1 ein Haken
     out["lot"] = _number(s.get("lot"), "lot", d["lot"])
     lots = s.get("lots") or {"BTCUSD": out["lot"]}  # frühere Einstellung: ein Lot-Wert, damals nur Bitcoin
     out["lots"] = {k: _number(lots.get(k), "lot", v) for k, v in d["lots"].items()}
@@ -147,15 +151,31 @@ def chain(symbol: str, streams: list[str]) -> tuple[str, str]:
     return symbol, streams[0] if len(streams) == 1 else "gemeinsam"
 
 
+def next_ladder(s: dict, closed: list[dict], active: list[dict], symbol: str, streams: list[str]) -> tuple[int, int]:
+    """(Leiter, Stufe) für den nächsten Trade. Stufe 0 = normale Größe, angezeigt wird sie als Stufe 1.
+
+    Jeder Trade gehört zu einer Leiter. Läuft auf einer Leiter noch ein Trade, fängt ein neues Signal auf einer anderen an.
+    Hat eine freie Leiter zuletzt verloren, geht es dort eine Stufe höher weiter. Nach Gewinn oder letzter Stufe wieder 0."""
+    m, me = s["martingale"], chain(symbol, streams)
+    busy = {t.get("leiter", 1) for t in active if chain(t["symbol"], t["streams"]) == me}
+    free = next(n for n in range(1, len(busy) + 2) if n not in busy)
+    if not m["an"]:
+        return free, 0
+    last: dict[int, dict] = {}
+    for t in closed:
+        n = t.get("leiter", 1)
+        if n not in busy and t["ts"] >= m["ab"] and chain(t["symbol"], t["streams"]) == me and (
+                n not in last or t["closed_ts"] >= last[n]["closed_ts"]):
+            last[n] = t
+    for n, t in sorted(last.items()):
+        step = t.get("stufe", 0) + (t["pnl"] < 0) if t["pnl"] <= 0 else 0
+        if 0 < step <= m["stufen"]:
+            return n, step
+    return free, 0
+
+
 def martingale_step(s: dict, closed: list[dict], symbol: str, streams: list[str]) -> int:
-    """0 = normale Größe. Nach jedem Verlust eine Stufe höher, nach einem Gewinn oder der letzten Stufe wieder 0."""
-    m = s["martingale"]
-    mine = [t for t in closed if t["ts"] >= m["ab"] and chain(t["symbol"], t["streams"]) == chain(symbol, streams)]
-    if not m["an"] or not mine:
-        return 0
-    last = max(mine, key=lambda t: t["closed_ts"])
-    step = last.get("stufe", 0) + (last["pnl"] < 0) if last["pnl"] <= 0 else 0
-    return step if step <= m["stufen"] else 0
+    return next_ladder(s, closed, [], symbol, streams)[1]
 
 
 def trade_magic(s: dict, stream_nr: int) -> int:

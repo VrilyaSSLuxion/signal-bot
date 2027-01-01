@@ -23,16 +23,16 @@ s["martingale"]["an"] = True
 M.mt.size = lambda sym, dist, risk, lot: {"verlust": 100 * lot, "equity": 10000}
 b = M.Bot.__new__(M.Bot); b.switches = s; b.trades = {"closed": C}; b._lot = lambda sym: 0.5
 d = E(symbol="BTCUSD", streams=["A"])
-assert b._trade_size(d, 1)[:2] == (1, 1.0)
-s["martingale"]["max_verlust"] = .8; assert abs(b._trade_size(d, 1)[1] - .8) < 1e-9
-s["martingale"]["max_verlust"] = .1; assert b._trade_size(d, 1)[1] == .5, "nie unter die normale Größe"
-C.clear(); assert b._trade_size(d, 1)[:2] == (0, .5)
+assert b._trade_size(d, 1)[1:3] == (1, 1.0)
+s["martingale"]["max_verlust"] = .8; assert abs(b._trade_size(d, 1)[2] - .8) < 1e-9
+s["martingale"]["max_verlust"] = .1; assert b._trade_size(d, 1)[2] == .5, "nie unter die normale Größe"
+C.clear(); assert b._trade_size(d, 1)[1:3] == (0, .5)
 # Eingefrorener Stream: 4 Versuche im Abstand von 3 Minuten, dann Platz für einen wartenden, nach 15 Minuten zurück
 import numpy as np
 T = [1e6]; M.time.time = lambda: T[0]; M.STOP_FILE = Path('arbeit/_gibtsnicht')
-b = M.Bot(M.load_config()); opened = []
+b = M.Bot(M.load_config()); b.switches['durchschalten'] = False; opened = []
 b.browser = E(open=lambda k, v: opened.append((k, T[0])), close=lambda k: None, set_quality=lambda k: True, return_focus=lambda: None)
-b._enough_memory = lambda: True; b._pc_full = lambda: ""; b._notify = lambda t: None
+b._enough_memory = lambda *a: True; b._pc_full = lambda: ""; b._notify = lambda t: None
 b.limit = 2; b.rank = {"kalt": 0, "x": 1, "y": 2}
 b.queue = [dict(name=n, nr=i, video=n, charts=["BTCUSD"]) for i, n in enumerate(("kalt", "x", "y"), 1)]
 img = np.zeros((90, 160, 3), np.uint8); b._fill(); b.loading.clear(); t0 = T[0]; gone = back = None

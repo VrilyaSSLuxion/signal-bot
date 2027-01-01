@@ -18,29 +18,28 @@ import winerror
 from .common import ROOT, VERSION, STATE_DIR, STATUS_FILE, STOP_FILE, TRADES_FILE, load_config, load_switches, read_json, write_json
 from .common import FRESH_FILE, PREVIEW_DIR, PREVIEW_FILE, RELOAD_FILE, SWITCH_FILE
 from .levels import LIMITS, TIMEFRAMES, clock, coin, fmt as price
+from .bild import Zoom
 from .pool import POOL_FILE, all_streams, check, clean_url, next_nr, save_streams
+from .stil import AMBER, BAD, BG, BLUE, CARD, DIM, EDGE, FONT, GOLD, GREEN, HEAD, LINE, RED, TEXT, paint
 from .table import Table
 from .views import EA_TITLE, HISTORY, INFO_TITLE, MARKET_COLUMNS, NAMES, STREAM_COLUMNS, SYMBOLS, Views
 
 TRIGGERS = {"Jeder Stream einzeln": 1, **{f"Mindestens {n} Streams einig": n for n in range(2, 7)}}
 PYTHON = str(ROOT / ".venv" / "Scripts" / "python.exe")
 NO_WINDOW = subprocess.CREATE_NO_WINDOW
+READ_FILE = STATE_DIR / "meldungen_gelesen.json"  # bis wann der Nutzer die Meldungen gesehen hat
 LAYOUT_FILE = STATE_DIR / "fenster.json"  # welche Bereiche zugeklappt sind
 SETTINGS_HEIGHT = 262
 TITLE = f"Signal-Bot {VERSION}"
-WHOLE = {"atr.periode", "magic", "max_trades", "max_spread", "martingale.stufen", "neustart", "max_offen", "stall", "nachholen", "limit_min"}
+WHOLE = {"atr.periode", "magic", "max_trades", "max_spread", "martingale.stufen", "neustart", "max_offen", "stall", "nachholen", "limit_min", "fest", "pruefen", "markt_bis"}
 
 
-BG, CARD, LINE, TEXT, DIM = "#12161f", "#1b2130", "#36415a", "#e8ecf4", "#8b96ab"
-HEAD = "#232b3d"
-EDGE = "#6480b8"  # Rahmen um Kacheln und Bereiche
-GREEN, RED, BLUE, AMBER = "#22b573", "#e5484d", "#4c8dff", "#f0a020"
-FONT = "Segoe UI"
 MODES = {"Genau vom Stream, sonst Bot": "stream", "Bot lernt selbst (ATR)": "bot", "Meine ATR-Werte": "atr", "Meine Prozent-Werte": "prozent",
          "Streams: Mitte": "mitte", "Streams: eng": "eng", "Streams: weit": "weit"}
 TP_RULES = {"so wie oben gewählt": "stream", "fest 1 : x": "fest", "mindestens 1 : x": "mindestens"}
 SIZES = {"Festes Risiko in USD": "usd", "Risiko in % vom Konto": "risiko", "Feste Lotgröße": "lot"}
 
+LATE = {"Limit-Order am Einstieg": "limit", "sofort zum Marktpreis": "markt", "nah dran: Markt, sonst Limit": "nah"}
 TP_PARTS = {"je ein Drittel": "drittel", "70 %, 15 %, 15 %": "70", "50 %, 30 %, 20 %": "50", "alles bei TP1": "tp1"}
 KINDS = {"Signal-Stream": "signal", "Trading-Bot (EA)": "ea", "Heatmap / Orderbuch": "info"}
 
@@ -85,14 +84,18 @@ class Panel(Views):
         self.market: str | None = None  # gewählter Markt, None = alle
         self.kind: str | None = None    # None = alle Streams, "signal" oder "ea"
         self.before_big: set | None = None
-        self.picture: tk.Toplevel | None = None
         self.info_nr: set[int] = set()
         self.trades: dict = {}
         self.history_stamp = 0.0
         self.ea_nr: set[int] = set()
         self.ea_stamp = 0.0
         self.stream_charts: dict[int, list] = {}
-        self.shown: list | None = None
+        self.signal: Zoom | None = None       # Fenster mit Screenshot und den Werten zum Übertragen
+        self.messages: list[dict] = []        # aus meldungen.jsonl, das neueste zuletzt
+        self.messages_stamp = 0.0
+        self.messages_win: tk.Toplevel | None = None
+        self.message_kind = ""
+        self.read_until = read_json(READ_FILE, {}).get("ts", 0.0)
         self.pending: str | None = None
         self.root = r = tk.Tk()
         r.title(TITLE)
@@ -112,6 +115,8 @@ class Panel(Views):
         self.start_btn = self._button(top, "▶  Starten", self.start, GREEN)
         self.start_btn.pack(side="right", padx=8)
         self._button(top, "Backtest", self.backtest, LINE).pack(side="right")
+        self.bell = self._button(top, "Meldungen", self.open_messages, LINE)
+        self.bell.pack(side="right", padx=(8, 8))
         self.trade_btn = self._button(top, "", self.toggle_trading, LINE)
         self.trade_btn.pack(side="right", padx=8)
 
@@ -158,8 +163,7 @@ class Panel(Views):
         for sym in [None, *SYMBOLS]:
             self.chips[sym] = small(coin(sym) if sym else "Alle", lambda x=sym: self.choose_market(x), LINE, side="left", padx=(0, 5))
         self.kind_buttons = self._choices(tools, {None: "Alle Arten", "signal": "Signale", "ea": "EA-Bots", "info": "Heatmaps"}, self.choose_kind)
-        for b in (tools.winfo_children()[-1], ):
-            b.config(bg=HEAD)
+        tools.winfo_children()[-1].config(bg=HEAD)
         small("↻  Alle mit Problem", self.reload_problems, BLUE, side="right", padx=(5, 0))
         small("↻  Markierten laden", self.reload_selected, BLUE, side="right", padx=(5, 0))
         self.tool_note = tk.Label(tools, bg=HEAD, fg=DIM, font=(FONT, 9),
@@ -182,11 +186,6 @@ class Panel(Views):
         self._streams_tab(tabs)
         self._rating_tab(tabs)
         self._preview_tab(tabs)
-        page = tk.Frame(tabs, bg=CARD, padx=10, pady=8)
-        tabs.add(page, text="Hinweise")
-        self.box = tk.Text(page, wrap="word", state="disabled", font=(FONT, 9), bg=CARD, fg=TEXT, relief="flat",
-                           width=20, height=5)
-        self.box.pack(fill="both", expand=True)
 
         body, _ = self._section("trades", "TRADES UND SIGNALE", grow=True)
         trades = ttk.Notebook(body, height=70)
@@ -217,7 +216,7 @@ class Panel(Views):
         arrow.pack(side="left")
         under = tk.Frame(place, bg=HEAD)
         under.pack(side="left")
-        name = tk.Label(under, text=title, bg=HEAD, fg=TEXT, font=(FONT, 10, "bold"), cursor="hand2", pady=0, bd=0)
+        name = tk.Label(under, text=title, bg=HEAD, fg=GOLD, font=(FONT, 10, "bold"), cursor="hand2", pady=0, bd=0)
         name.pack()
         tk.Frame(under, bg=BLUE, height=2).pack(fill="x")  # Linie unter der Überschrift
         tools = tk.Frame(head, bg=HEAD)
@@ -478,7 +477,6 @@ class Panel(Views):
         self.thumbs: dict[int, tuple] = {}  # Nummer -> (Rahmen, Bild-Label, Text-Label)
         self.big: tk.Toplevel | None = None
         self.big_nr: int | None = None
-        self.big_small = True
 
     @staticmethod
     def _load_png(path, label: tk.Label) -> None:
@@ -606,16 +604,17 @@ class Panel(Views):
         st.configure("TNotebook", background=BG, borderwidth=0, bordercolor=BG, lightcolor=BG, darkcolor=BG)
         st.configure("TNotebook.Tab", background=HEAD, foreground=DIM, padding=(12, 6), font=(FONT, 10), borderwidth=0,
                      bordercolor=BG, lightcolor=HEAD, darkcolor=HEAD)
-        st.map("TNotebook.Tab", background=[("selected", CARD)], foreground=[("selected", TEXT)])
+        st.map("TNotebook.Tab", background=[("selected", CARD)], foreground=[("selected", GOLD)], lightcolor=[("selected", CARD)], bordercolor=[("selected", EDGE)])
         st.configure("TScrollbar", background=LINE, troughcolor=CARD, bordercolor=CARD, arrowcolor=DIM,
                      lightcolor=LINE, darkcolor=LINE)
         st.map("TScrollbar", background=[("disabled", CARD), ("active", DIM)])
 
     @staticmethod
     def _button(parent, text, cmd, color) -> tk.Button:
-        return tk.Button(parent, text=text, command=cmd, bg=color, fg="white", activebackground=color, relief="flat",
-                         activeforeground="white", disabledforeground="#6b7488", font=(FONT, 10, "bold"), padx=14,
-                         pady=6, cursor="hand2", borderwidth=0)
+        b = tk.Button(parent, text=text, command=cmd, relief="flat", disabledforeground="#6d6078", font=(FONT, 10, "bold"), padx=14,
+                      pady=6, cursor="hand2", borderwidth=0, highlightthickness=1)
+        paint(b, color)
+        return b
 
     # ---------- Bausteine für Einstellungen ----------
     @staticmethod
@@ -668,12 +667,20 @@ class Panel(Views):
             for sym in part:
                 self.markets[sym] = tick(row, coin(sym), sym in s["symbole"])
         self.trigger = combo(one, "Signal auslösen", TRIGGERS, by_value(TRIGGERS, s["min_streams"]))
-        self.multi = tick(one, "Neues Signal auch handeln, wenn schon ein Trade offen ist", s["mehrfach"])
+        box = line(one, "Kurs schon weiter")
+        self.limit = ttk.Combobox(box, values=list(LATE), state="readonly", width=29, font=(FONT, 9))
+        self.limit.set(by_value(LATE, s["limit"]))
+        self.limit.bind("<<ComboboxSelected>>", lambda _: self.save())
+        self.limit.pack(side="left", padx=(0, 6))
+        entry(box, "markt_bis", s["markt_bis"], "", "% = nah")
+        self.multi = tick(one, "Mehrere Trades je Stream: neues Signal auch handeln, wenn schon einer offen ist", s["mehrfach"])
         self.ea_trade = tick(one, "Trading-Bots von anderen mithandeln (aus = nur Papier)", s["ea_handeln"])
         self.mute = tick(one, "Schwache Streams selbst stummschalten (unter 35 % Treffer)", s["stumm"])
         self.alert = tick(one, "Kleines Fenster bei jedem neuen Signal", s["melden"])
-        self.guard = tick(one, "Fensterschutz (geschlossene Streams zurückholen)", s["fensterschutz"])
-        self.visible = tick(one, "Echte Stream-Fenster zeigen (sonst unsichtbar)", False)  # immer unsichtbar beginnen
+        row = tk.Frame(one, bg=CARD)
+        row.grid(row=one.grid_size()[1], column=0, columnspan=2, sticky="w")
+        self.guard = tick(row, "Fensterschutz", s["fensterschutz"])
+        self.visible = tick(row, "Echte Stream-Fenster zeigen", False)  # immer unsichtbar beginnen
 
         self.mode = combo(two, "SL und TP", MODES, by_value(MODES, s["sl_tp"]))
         a = line(two, "ATR-Werte")
@@ -708,10 +715,10 @@ class Panel(Views):
         entry(n, "magic", s["magic"])
         self.magic_stream = tick(n, "Stream-Nr. anhängen", s["magic_stream"])
         self.mart_since = m["ab"]
-        self.mart = tick(three, "Martingale: nach einem Verlust den nächsten Trade dieses Streams vergrößern", m["an"], self.toggle_martingale)
+        self.mart = tick(three, "Martingale: nach einem Verlust größer weiter. Jeder Trade zugleich hat seine eigene Leiter", m["an"], self.toggle_martingale)
         g = line(three, "   Faktor")
         entry(g, "martingale.faktor", m["faktor"], "x")
-        entry(g, "martingale.stufen", m["stufen"], "höchstens", "mal hintereinander")
+        entry(g, "martingale.stufen", m["stufen"], "höchstens", "Erhöhungen je Leiter")
         entry(line(three, "   Verlust-Grenze"), "martingale.max_verlust", m["max_verlust"], "", "% vom Konto je vergrößertem Trade")
         self.mart_note = tk.Label(three, bg=CARD, fg=DIM, font=(FONT, 9), justify="left", anchor="w", wraplength=480)
         self.mart_note.grid(row=8, column=0, columnspan=2, sticky="w")
@@ -744,12 +751,14 @@ class Panel(Views):
 
         entry(line(two, "Höchstens offen"), "max_offen", s["max_offen"], "", "Streams gleichzeitig")
         entry(line(two, "Stream hängt"), "stall", s["stall"], "nach", "Sekunden Stillstand neu laden")
-        self.rotate = self._tick(two, "Durchschalten: wartende Streams reihum kurz öffnen und lesen", s["durchschalten"])
+        self.rotate = self._tick(two, "Durchschalten: Streams reihum kurz öffnen, lesen, schließen (spart viel Speicher)", s["durchschalten"])
+        box = line(two, "   Jeden Stream")
+        entry(box, "pruefen", s["pruefen"], "alle", "Minuten prüfen,")
+        entry(box, "fest", s["fest"], "", "bleiben immer offen (M1 zuerst)")
         entry(line(two, "Signal gilt noch"), "nachholen", s["nachholen"], "", "Minuten, wenn der Stream keinen Einstieg nennt")
-        self.limit = self._tick(two, "Kurs schlechter als im Stream: Limit-Order am Einstieg", s["limit"])
         entry(line(two, "   Limit-Order"), "limit_min", s["limit_min"], "bleibt", "Minuten liegen")
         tk.Label(two, bg=CARD, fg=DIM, font=(FONT, 9), justify="left", anchor="w", wraplength=460, text=(
-            "Ist der Kurs besser als der Einstieg, wird sofort gehandelt. War der Stop-Loss oder das letzte Ziel schon erreicht, gar nicht mehr.")).grid(row=7, column=0, columnspan=2, sticky="w")
+            "Ob Limit oder Markt, stellst du im Reiter „Einstellungen“ bei „Kurs schon weiter“ ein.")).grid(row=8, column=0, columnspan=2, sticky="w")
         self.net_note = tk.Label(three, bg=CARD, fg=TEXT, font=(FONT, 10), justify="left", anchor="nw", wraplength=440)
         self.net_note.grid(row=1, column=0, columnspan=2, sticky="nw")
 
@@ -810,19 +819,19 @@ class Panel(Views):
                 good = lo <= v <= hi and (v == int(v) or not (key in WHOLE or key.startswith("spread.")))
             except ValueError:
                 good = False
-            e.config(bg=LINE if good else "#7a2327")
+            e.config(bg=LINE if good else BAD)
             ok &= good
             if good:
                 values[key] = v
         hours = {k: clock(e.get()) for k, e in self.hours.items()}
         for k, e in self.hours.items():
-            e.config(bg=LINE if hours[k] else "#7a2327")
+            e.config(bg=LINE if hours[k] else BAD)
             ok &= bool(hours[k])
         self.valid = ok
         self.hours_note.config(text="Offene Trades laufen nach der Zeit normal weiter. Es gilt die Uhr dieses PCs." if all(hours.values()) else
                                "Bitte eine Uhrzeit wie 10:00 eingeben.", fg=DIM if all(hours.values()) else RED)
-        self.trade_btn.config(text="Demo-Trades: AN" if self.on else "Demo-Trades: AUS (nur messen)",
-                              bg=GREEN if self.on else LINE, activebackground=GREEN if self.on else LINE)
+        self.trade_btn.config(text="Demo-Trades: AUTOMATISCH" if self.on else "Demo-Trades: AUF KNOPFDRUCK")
+        paint(self.trade_btn, GREEN if self.on else LINE)
         if not ok:
             return
         write_json(SWITCH_FILE, {
@@ -838,9 +847,9 @@ class Panel(Views):
             "ea_handeln": self.ea_trade.get(), "melden": self.alert.get(), "stumm": self.mute.get(), "groesse": SIZES[self.size.get()],
             "risiko": values["risiko"], "risiko_usd": values["risiko_usd"],
             "spreads": {x: int(values[f"spread.{x}"]) for x in SYMBOLS}, "zeit": {"an": self.hours_on.get(), **hours},
-            **{k: int(values[k]) for k in ("neustart", "max_offen", "stall", "nachholen", "limit_min")},
+            **{k: int(values[k]) for k in ("neustart", "max_offen", "stall", "nachholen", "limit_min", "fest", "pruefen", "markt_bis")},
             "durchschalten": self.rotate.get(), "spread_auto": self.auto_spread.get(),
-            "tp_teile": TP_PARTS[self.parts.get()], "ausgleich": self.adjust.get(), "limit": self.limit.get(),
+            "tp_teile": TP_PARTS[self.parts.get()], "ausgleich": self.adjust.get(), "limit": LATE[self.limit.get()],
             "magic": int(values["magic"]), "magic_stream": self.magic_stream.get(),
             "atr": {"tf": self.atr_tf.get(), "periode": int(values["atr.periode"]), "sl": values["atr.sl"],
                     "tp": values["atr.tp"]},
@@ -897,12 +906,12 @@ class Panel(Views):
         threading.Thread(target=work, daemon=True).start()
 
     # ---------- Anzeige ----------
-    def popup(self, text: str, nr: int = 0, color: str = "", bild: str = "") -> None:
+    def popup(self, text: str, nr: int = 0, color: str = "", bild: str = "", entry: int = 0) -> None:
         """Kleines Hinweisfenster rechts unten. Bei einem Signal mit Knöpfen, um den Stream gleich anzusehen."""
         self.popups = [p for p in self.popups if p.winfo_exists()]
         while len(self.popups) >= 4:
             self.popups.pop(0).destroy()
-        w, color = tk.Toplevel(self.root), color or (GREEN if text.startswith(("SIGNAL", "DEMO")) else "#b3541e")
+        w, color = tk.Toplevel(self.root), color or ("#17804f" if text.startswith(("SIGNAL", "DEMO")) else "#5c2470")
         w.overrideredirect(True)
         w.attributes("-topmost", True)
         w.configure(bg=color)
@@ -910,7 +919,7 @@ class Panel(Views):
         if nr:
             row = tk.Frame(w, bg=color)
             row.pack(anchor="w", padx=12, pady=(0, 10))
-            for title, cmd in (*([("Screenshot", lambda: self.show_picture(bild))] if bild else []), ("Ansehen", lambda: self.view(nr)), ("In YouTube öffnen", lambda: self.open_youtube(nr)),
+            for title, cmd in (*([("Screenshot / In MT5", lambda: self.show_trade("gemeinsam", entry) if entry else self.show_picture(bild))] if bild else []), ("Ansehen", lambda: self.view(nr)), ("In YouTube öffnen", lambda: self.open_youtube(nr)),
                                ("Schließen", lambda: None)):
                 b = self._button(row, title, lambda c=cmd: (c(), w.destroy()), HEAD)
                 b.config(font=(FONT, 9, "bold"), padx=10, pady=3)
@@ -920,7 +929,7 @@ class Panel(Views):
         w.geometry(f"+{w.winfo_screenwidth() - w.winfo_reqwidth() - 20}+"
                    f"{w.winfo_screenheight() - w.winfo_reqheight() - 130 - used}")
         self.popups.append(w)
-        w.after(20000 if nr else 10000, w.destroy)
+        w.after(30000 if nr else 20000, w.destroy)
 
     def choose_kind(self, kind: str | None) -> None:
         self.kind = kind
@@ -943,7 +952,7 @@ class Panel(Views):
         if not dead and age < 90 and d["ts"] > self.launching:
             if d["trading"] and not d.get("handelszeit", True):
                 return f"Läuft, handelt wieder ab {self.hours['von'].get()} Uhr", BLUE, True
-            return ("Läuft und handelt auf Demo", GREEN, True) if d["trading"] else ("Läuft, misst nur", BLUE, True)
+            return ("Läuft und handelt auf Demo", GREEN, True) if d["trading"] else ("Läuft, du überträgst selbst", BLUE, True)
         if self.proc and not dead:
             return "Startet, richtet die Streams ein ...", AMBER, True
         if dead and self.proc.returncode:
@@ -968,15 +977,16 @@ class Panel(Views):
         self.popup(f"{'▲ LONG' if long_ else '▼ SHORT'} {NAMES[x['symbol']]}   {time.strftime('%H:%M', time.localtime(x['ts']))}\n"
                    f"Stream {x['nr']}: {x['stream']}\n"
                    f"Einstieg {price(x['entry'])}, SL {price(x['sl'])}, TP {price(x['tp'])}\n{x['ergebnis']}",
-                   x["nr"], "#17804f" if long_ else "#b0333a", x.get("bild", ""))
+                   x["nr"], "#17804f" if long_ else "#b0333a", x.get("bild", ""), x.get("id", 0))
 
     def refresh(self) -> None:
         d = read_json(STATUS_FILE, {})
         text, color, active = self.bot_state(d)
         self.state.config(text=text)
         self.dot.set(color, active)
-        self.start_btn.config(state="disabled" if active else "normal", bg=LINE if active else GREEN)
-        self.stop_btn.config(state="normal" if active else "disabled", bg=RED if active else LINE)
+        for b, on, color in ((self.start_btn, not active, GREEN), (self.stop_btn, active, RED)):
+            b.config(state="normal" if on else "disabled")
+            paint(b, color if on else LINE)
 
         rows = self.stream_rows(d) if active else []
         try:
@@ -998,9 +1008,9 @@ class Panel(Views):
         if k:
             self.tiles["konto"].config(text=f"{k['equity']:,.2f} {k['waehrung']}".replace(",", " "))
         streams = d.get("streams", {}) if active else {}
-        read = sum(x["stand"] == "gelesen" for x in streams.values())
+        read = sum(any("richtung" in c for c in x.get("charts", {}).values()) for x in streams.values())
         waiting = sum(x["stand"].startswith("wartet") for x in streams.values())
-        self.tiles["streams"].config(text=f"{len(streams) - waiting} offen, {read} lesbar" if streams else "–")
+        self.tiles["streams"].config(text=f"{len(streams) - waiting} offen, {read} von {len(streams)} gelesen" if streams else "–")
         for x in d.get("signale", []):
             if x["ts"] > self.last_signal:
                 self.last_signal = x["ts"]
@@ -1039,13 +1049,8 @@ class Panel(Views):
                 self.last_msg = m["ts"]
                 if not (self.alert.get() and m["text"].startswith("DEMO-Trade")):  # steht schon in der Signal-Meldung
                     self.popup(m["text"])
-        if msgs != self.shown:
-            self.shown = msgs
-            self.box.config(state="normal")
-            self.box.delete("1.0", "end")
-            for m in reversed(msgs):
-                self.box.insert("end", time.strftime("%H:%M  ", time.localtime(m["ts"])) + m["text"] + "\n")
-            self.box.config(state="disabled")
+        self.show_messages()
+        self.watch_signal(d, active)
 
     def run(self) -> None:
         def on_close():

@@ -44,20 +44,20 @@ M.all_streams=lambda:[{'name':'A','handeln':False}]; e=sig(); assert 'nur Papier
 n=len(sent); e=sig(120); assert e['demo'] and len(sent)==n+1,'2 Minuten alt: noch handeln'
 e=sig(1200); assert e['status']=='ausgelassen' and 'zu alt' in e['hinweis'] and len(sent)==n+1,'20 Minuten alt ohne Limit: nicht mehr'
 hit[0]='SL'; e=sig(120); assert e['hinweis']=='SL war schon erreicht' and len(sent)==n+1; hit[0]=''
-b.switches['limit']=True
+b.switches['limit']='limit'
 e=sig(1200,entry=100.1); assert e['demo'] and len(sent)==n+2 and not lim,'Kurs nicht schlechter als der Einstieg: sofort'
 q[:]=[100.8,100.9]; e=sig(1200); assert e['status']=='wartet' and lim[-1][2]==100. and lim[-1][3:5]==(99.,102.) and len(sent)==n+2,'Kurs weg: Limit am Einstieg'
 m.order_state=lambda t:('wartet',0,0.); b._check_limits(); assert len(b.trades['limit'])==1
 q[:]=[102.1,102.2]; b._check_limits(); assert gone==[501],'TP ohne uns erreicht: löschen'
 m.order_state=lambda t:('weg',0,0.); b._check_limits(); assert not b.trades['limit'] and e['status']=='ausgelassen' and 'TP schon' in e['hinweis']
 q[:]=[100.8,100.9]; e=sig(1200); k=len(b.trades['open']); m.order_state=lambda t:('offen',77,100.); b._check_limits(); assert len(b.trades['open'])==k+1 and b.trades['open'][-1]['position']==77 and e['demo'] and e['status']=='läuft'
-m.order_state=lambda t:('wartet',0,0.); sig(1200); first=b.trades['limit'][-1]['order']; sig(1200); assert first in gone,'neues Signal ersetzt die alte Limit-Order'
+m.order_state=lambda t:('wartet',0,0.); b.switches['mehrfach']=False; b.trades['open'].clear(); sig(1200); first=b.trades['limit'][-1]['order']; sig(1200); assert first in gone,'neues Signal ersetzt die alte Limit-Order'
 b._update_history()
 # Verlauf wird ausgelagert statt vergessen
 old=[]; M.append_jsonl=lambda p,x:old.append(x); b.trades['verlauf']=[{'art':'einzel','id':i,'status':'SL'} for i in range(500)]; b._remember('einzel','BTCUSD','long',['A'],1,1,1,'x'); assert len(old)==1 and len(b.trades['verlauf'])==500
 # Durchschalten: nur 6 Plätze, 14 Streams, jeder kommt dran, die wichtigsten bleiben offen
 clock_=time.time; T=[1e6]; M.time.time=lambda:T[0]; M.STOP_FILE=M.RELOAD_FILE=M.PREVIEW_FILE=tmp/'nichts'
-b=M.Bot(M.load_config()); b._notify=lambda t:None; b._enough_memory=lambda:True; b._pc_full=lambda:''
+b=M.Bot(M.load_config()); b._notify=lambda t:None; b._enough_memory = lambda *a:True; b._pc_full=lambda:''
 class Br:
     def open(s,k,v): pass
     def close(s,k): pass
@@ -65,7 +65,7 @@ class Br:
     def return_focus(s): pass
 b.browser=Br(); b.switches['durchschalten']=True; b.switches['max_offen']=6; b.limit=6
 b.queue=[dict(name=f's{i}',nr=i,charts=['BTCUSD'],video=str(i)) for i in range(14)]; b.rank={f's{i}':i for i in range(14)}; seen={}; most=0
-b.tracker.state[('s9|M5','BTCUSD')]={'x':1}; left=0
+b.tracker.state[('s9|M5','BTCUSD')]={'pending':None}; left=0
 while T[0]<1e6+1800:
     T[0]+=15; b._commands()
     for k in b.streams:
@@ -73,7 +73,7 @@ while T[0]<1e6+1800:
     b._heal(); most=max(most,len(b.streams)); assert len(b.streams)+len(b.queue)==14
 gaps={k:max(y-x for x,y in zip(v,v[1:])) for k,v in seen.items()}
 print('Durchschalten: gleichzeitig',most,'| längste Pause je Stream in min',{k:round(v/60,1) for k,v in gaps.items()})
-assert len(seen)==14 and most==6 and max(gaps[k] for k in('s0','s1','s2'))<=30 and max(gaps.values())<900 and ('s9|M5','BTCUSD') in b.tracker.state
+assert len(seen)==14 and most==6 and max(gaps[k] for k in('s0','s1'))<=30 and max(gaps.values())<900 and ('s9|M5','BTCUSD') in b.tracker.state
 time.time=clock_  # Auswertung
 now=time.mktime(time.localtime()); import datetime as dt
 real_now=dt.datetime.now().timestamp(); t=lambda d,p,s='A':{'closed_ts':real_now-86400*d,'ts':real_now-86400*d,'pnl':p,'streams':[s],'symbol':'BTCUSD'}

@@ -4,10 +4,7 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import font as tkfont, ttk
 
-CARD, HEAD, LINE, SELECT = "#1b2130", "#232b3d", "#36415a", "#2f4470"
-GRID = "#4a587a"  # Linien der Tabellen
-TEXT, DIM, GREEN, RED, BLUE = "#e8ecf4", "#8b96ab", "#22b573", "#e5484d", "#4c8dff"
-FONT = "Segoe UI"
+from .stil import BLUE, CARD, DIM, FONT, GREEN, GRID, HEAD, LINE, RED, SELECT, TEXT
 
 
 class Table(tk.Frame):

@@ -10,3 +10,13 @@ t=SignalTracker(); r=[t.update('s','E',S(d,p),n*30.) for n,(d,p) in enumerate([(
 print(r); assert r==[False]*6+[True,False]
 t=SignalTracker(); t.update('s','E',S('short',.8),0); r=[t.update('s','E',S('long',.2),n*30.) for n in range(1,14)]; assert not any(r)
 assert [t.update('s','E',S('short',.5),500.),t.update('s','E',S('short',.5),530.)]==[False,True]; print('Sperre ok')
+# Das neueste Schild ist minutenlang nicht lesbar und taucht wieder auf: kein neues Signal. Ein echtes neues schon
+t=SignalTracker(); t.update('s|M5','E',S('short',.8),0); r=[t.update('s|M5','E',S('long',.2),n*30.) for n in range(1,14)]
+r+=[t.update('s|M5','E',S('short',.79),420.+n*30) for n in range(3)]; assert not any(r),r
+r=[t.update('s|M5','E',S('long',.9),600.+n*30) for n in range(2)]; assert r==[False,True],r
+# Gespeicherte Bilder von ForexLia: Felder der Tabelle sind keine Schilder
+import glob,numpy as np
+for f in glob.glob('state/bilder/*_17_*.jpg'):
+    im=cv2.imdecode(np.fromfile(f,np.uint8),1)[40:]
+    for h in (im[:,:655],im[:,655:]): assert all(x<.65 for x,_ in find_signs(h)),f
+print('Tabelle ok')

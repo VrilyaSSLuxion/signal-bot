@@ -306,17 +306,33 @@ SIGN_STYLES = {"farbschild": (172, 50, 70, 215, 10, 30, 8, 18, 0.7),       # For
                "diamondschild": (166, 78, 92, 255, 21, 28, 12, 17, 0.9)}   # Diamond Algo mit zwei Charts
 
 
+def dashboard(img: np.ndarray) -> tuple[int, int, int, int] | None:
+    """Tabelle von ForexLia unter ihrer gelben Kopfzeile: (links, oben, rechts, unten). Ihre Felder sind so groß und bunt wie Schilder."""
+    mask = cv2.inRange(cv2.cvtColor(img, cv2.COLOR_BGR2HSV), (18, 170, 200), (30, 255, 255))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((9, 15), np.uint8))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((9, 31), np.uint8))
+    heads = [(w, x, y, h) for x, y, w, h, _ in cv2.connectedComponentsWithStats(mask)[2][1:] if w > 65 and 11 < h < 26]
+    if not heads:
+        return None
+    w, x, y, h = max(heads)
+    return int(x - 8), int(y - 4), int(x + w + 8), int(y + 12 * h)
+
+
 def find_signs(img: np.ndarray, style: str = "farbschild") -> list[tuple[float, str]]:
     """Kleine rote/grüne Schilder "Sell"/"Buy" an der Farbe erkennen, die Schrift ist zu klein zum Lesen."""
     r0, g0, g1, v1, w0, w1, h0, h1, fill = SIGN_STYLES[style]
     hsv, w = cv2.cvtColor(img, cv2.COLOR_BGR2HSV), img.shape[1]
     red = cv2.inRange(hsv, (0, 130, 170), (6, 255, 255)) | cv2.inRange(hsv, (r0, 130, 170), (180, 255, 255))
     green = cv2.inRange(hsv, (g0, 90, 110), (g1, 255, v1))
-    found = []
+    found, table = [], None
+    if style == "farbschild" and (table := dashboard(img)) is None:
+        return []  # ohne die Tabelle ist nicht sicher, was Schild und was Tabellenfeld ist: lieber nichts melden
     for mask, direction in ((red, "short"), (green, "long")):
         mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))  # Schrift füllen
         mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((9, 11), np.uint8))  # Kerzen und Linien weg
         for x, y, bw, bh, area in cv2.connectedComponentsWithStats(mask)[2][1:]:
+            if table and table[0] < x + bw / 2 < table[2] and table[1] < y + bh / 2 < table[3]:
+                continue
             if w0 < bw < w1 and h0 < bh < h1 and area > fill * bw * bh:
                 found.append((x + bw / 2, direction))
     # mehrere genau untereinander sind die Tabelle, kein Schild
@@ -324,8 +340,8 @@ def find_signs(img: np.ndarray, style: str = "farbschild") -> list[tuple[float, 
                   if x < 0.93 * w and sum(abs(x - a) < 8 for a, _ in found) < 3)  # rechts davon ist die Preisskala
 
 
-def interpret(boxes, symbol: str, aliases: list[str], art: str | None = None) -> ChartSignal | None:
-    if not shows_symbol(boxes, aliases):
+def interpret(boxes, symbol: str, aliases: list[str], art: str | None = None, sure: bool = False) -> ChartSignal | None:
+    if not sure and not shows_symbol(boxes, aliases):
         return None
     all_boxes, boxes = boxes, [b for b in boxes if b[1] >= 0.6]
 
@@ -454,6 +470,10 @@ def read_charts(img: np.ndarray, charts: list[str], aliases: dict[str, list[str]
         elif art == "tabelle":
             side = table_position(boxes) if shows_symbol(boxes, aliases[symbol]) else None
             sig = ChartSignal(symbol, side, "tabelle") if side else None
+        elif art == "preis":  # Stream ohne Marktnamen: der Kurs passt (symbol_by_price), und es steht kein anderer Markt da
+            other = any(shows_symbol(boxes, a) for s, a in aliases.items() if s != symbol)
+            sig = interpret(boxes, symbol, aliases[symbol], "level", sure=bool(prices) and not other)
+            sig = sig if sig and sig.entry and sig.sl else None
         else:
             sig = interpret(boxes, symbol, aliases[symbol], art)
         tf = read_timeframe(boxes)

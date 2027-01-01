@@ -74,6 +74,14 @@ class SignalTracker:
         signs = ("schild", "pfeil")
         return sig.kind in signs and known.kind in signs and sig.position < known.position - 0.02
 
+    @staticmethod
+    def _back_again(sig: ChartSignal, before: tuple | None, now: float, stream: str) -> bool:
+        """Ist das wieder das Schild von vorhin, das einige Minuten nicht lesbar war? Es wandert mit dem Chart nach links."""
+        if not before or sig.direction != before[0].direction or sig.kind != before[0].kind:
+            return False
+        drift = (now - before[1]) / 60 / TF_MINUTES.get(stream.rpartition("|")[2], 1) * BAR
+        return before[0].position - drift - 0.05 <= sig.position <= before[0].position + 0.02
+
     def update(self, stream: str, symbol: str, sig: ChartSignal | None, now: float) -> bool:
         """True, wenn sig ein neues, bestätigtes Signal ist."""
         key = (stream, symbol)
@@ -85,10 +93,14 @@ class SignalTracker:
         if st is None:
             self.state[key] = {"sig": sig, "seen": now, "pending": None, "born": now}
             return False
-        if (gap := now - st["seen"]) > AWAY:  # Stream war zwischendurch nicht offen
+        if (gap := now - st.get("read", st["seen"])) > AWAY:  # Stream war zwischendurch nicht offen
             st["gap"], st["back"], st["moved"] = gap, now, True
+        st["read"] = now  # gelesen, auch wenn nur ein älteres Schild zu sehen war
         signs = sig.kind in ("schild", "pfeil")
-        st["edge"] = max(st.get("edge", 0.0), sig.position) if signs else 0.0
+        st["edge"] = max(st.get("edge", st["sig"].position), sig.position) if signs else 0.0
+        if signs and not self._same(sig, st["sig"]) and self._back_again(sig, st.get("davor"), now, stream):
+            self.state[key] = {"sig": sig, "seen": now, "pending": None, "born": now}  # war nur eine Weile nicht lesbar
+            return False
         if st.get("moved") and signs and not self._same(sig, st["sig"]):
             # Der Chart ist weitergelaufen. Neu kann nur sein, was fast ganz rechts steht
             minutes = TF_MINUTES.get(stream.rpartition("|")[2], 1)
@@ -99,7 +111,7 @@ class SignalTracker:
                 return False
         elif self._older(sig, st["sig"]) and not self._same(sig, st["sig"]):
             if now - st["seen"] > 300:  # 5 Minuten nur noch dieses: Ausschnitt geändert, neuer Bestand
-                self.state[key] = {"sig": sig, "seen": now, "pending": None, "born": now}
+                self.state[key] = {"sig": sig, "seen": now, "pending": None, "born": now, "davor": (st["sig"], st["seen"])}
             return False
         st["seen"] = now
         if self._same(sig, st["sig"]):

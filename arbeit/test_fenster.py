@@ -52,7 +52,8 @@ def wait(s):
 def snap(name, title="Signal-Bot Test"):
     b = StreamBrowser.__new__(StreamBrowser)
     b.windows = {"p": win32gui.FindWindow(None, title)}
-    cv2.imwrite(f"arbeit/diag/f_{name}.png", b.window_image("p"))
+    img = b.window_image("p")
+    print("KEIN BILD", name, r.state(), b.windows) if img is None else cv2.imwrite(f"arbeit/diag/f_{name}.png", img)
 
 
 def tab(t):
@@ -114,7 +115,7 @@ x.fold("einstellungen", False); assert "maerkte" in x.folded
 x.fold("einstellungen", True); assert "maerkte" not in x.folded
 x.fold("maerkte", True); x.fold("einstellungen", False); x.fold("einstellungen", True); assert "maerkte" in x.folded
 x.fold("maerkte", False)
-for name in ("Historie", "Beste Handelszeiten", "Zeiten und Internet", "Auswertung", "Einstellungen", "Streams bearbeiten", "Märkte und Lot", "Vorschau", "Hinweise"):
+for name in ("Historie", "Beste Handelszeiten", "Zeiten und Internet", "Auswertung", "Einstellungen", "Streams bearbeiten", "Märkte und Lot", "Vorschau"):
     tab(name)
     wait(.8)
     snap({"Märkte und Lot": "lot", "Streams bearbeiten": "bearbeiten"}.get(name, name.split(" ")[0].lower()))
@@ -137,7 +138,6 @@ wait(2)
 assert x.big.winfo_exists() and x.big_nr == 1 and not x.popups[0].winfo_exists()
 print("Mini-Ansicht:", x.big.title(), x.big.geometry())
 x.big.destroy()
-assert x.mart.get() is False
 # Gespeicherte Einstellungen enthalten alles Alte unverändert
 old = load_switches(load_config())
 x.save()

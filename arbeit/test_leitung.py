@@ -13,7 +13,7 @@ class Br:
     def return_focus(s): pass
     def restart(s): s.w={}; s.restarts+=1
 def sim(cap,n=23,minutes=90):
-    b=M.Bot(M.load_config()); b.browser=Br(); done=set()
+    b=M.Bot(M.load_config()); b.browser=Br(); done=set(); b.switches['durchschalten']=False; b.switches['max_offen']=35
     b._too_expensive=lambda r:r['nr']>18
     M.mt.closed_markets=lambda s:set()
     pool=[dict(name=f's{i}',nr=i,charts=['BTCUSD'],status='online',video=str(i),info='') for i in range(1,n+1)]

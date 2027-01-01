@@ -400,3 +400,157 @@ streams:
   betreiber: info Y3LWrtgT4Tc
   kanal: Forex Education
   aktiv: true
+- nr: 43
+  name: Diamond Algo Gold 1m
+  url: https://www.youtube.com/watch?v=T5QkPj4dEZk
+  charts: [XAUUSD]
+  timeframe: M1
+  betreiber: diamondalgo
+  kanal: Forex & Crypto Live
+  art: preis
+  handeln: false
+- nr: 44
+  name: Diamond Algo Gold 5m
+  url: https://www.youtube.com/watch?v=EQN3xn470dk
+  charts: [XAUUSD]
+  timeframe: M5
+  betreiber: diamondalgo
+  kanal: Forex & Crypto Live
+  art: preis
+  handeln: false
+- nr: 45
+  name: Diamond Algo Gold 15m
+  url: https://www.youtube.com/watch?v=p7KfkiCji6U
+  charts: [XAUUSD]
+  timeframe: M15
+  betreiber: diamondalgo
+  kanal: Forex & Crypto Live
+  art: preis
+  handeln: false
+- nr: 46
+  name: Diamond Algo SOL 1m
+  url: https://www.youtube.com/watch?v=yBc0H48-qeU
+  charts: [SOLUSD]
+  timeframe: M1
+  betreiber: diamondalgo
+  kanal: Forex & Crypto Live
+  art: preis
+  handeln: false
+- nr: 47
+  name: Diamond Algo SOL 15m
+  url: https://www.youtube.com/watch?v=LCsqFJVXrAc
+  charts: [SOLUSD]
+  timeframe: M15
+  betreiber: diamondalgo
+  kanal: Forex & Crypto Live
+  art: preis
+  handeln: false
+- nr: 48
+  name: Diamond Algo XRP 15m
+  url: https://www.youtube.com/watch?v=RvHMS_T7e9Q
+  charts: [XRPUSD]
+  timeframe: M15
+  betreiber: diamondalgo
+  kanal: Forex & Crypto Live
+  art: preis
+  handeln: false
+- nr: 49
+  name: Forex Education Gold 1m
+  url: https://www.youtube.com/watch?v=wU6EI9W2kYU
+  charts: [XAUUSD]
+  timeframe: M1
+  betreiber: forexeducationlive
+  kanal: Forex Education Live
+  art: bedingung
+- nr: 50
+  name: Forex Education Gold 5m
+  url: https://www.youtube.com/watch?v=oXZATYPkNkA
+  charts: [XAUUSD]
+  timeframe: M5
+  betreiber: forexeducationlive
+  kanal: Forex Education Live
+  art: bedingung
+- nr: 51
+  name: Forex Education ETH 5m
+  url: https://www.youtube.com/watch?v=9M93_6S9TaQ
+  charts: [ETHUSD]
+  timeframe: M5
+  betreiber: forexeducationlive
+  kanal: Forex Education Live
+  art: bedingung
+- nr: 52
+  name: Forex Education XRP+BTC 5m
+  url: https://www.youtube.com/watch?v=oeIIqrqWzXw
+  charts: [XRPUSD, BTCUSD]
+  timeframe: M5
+  betreiber: forexeducationlive
+  kanal: Forex Education Live
+  art: bedingung
+- nr: 53
+  name: Forex Education XRP 1m
+  url: https://www.youtube.com/watch?v=Hw_vG0-ZlkA
+  charts: [XRPUSD]
+  timeframe: M1
+  betreiber: forexeducationlive
+  kanal: Forex Education Live
+  art: bedingung
+- nr: 54
+  name: Forex Education SOL 1m
+  url: https://www.youtube.com/watch?v=8n7cKK1FDTQ
+  charts: [SOLUSD]
+  timeframe: M1
+  betreiber: forexeducationlive
+  kanal: Forex Education Live
+  art: bedingung
+- nr: 55
+  name: Forex Education DOGE 5m
+  url: https://www.youtube.com/watch?v=t2EZ7-Kg3KE
+  charts: [DOGEUSD]
+  timeframe: M5
+  betreiber: forexeducationlive
+  kanal: Forex Education Live
+  art: bedingung
+- nr: 56
+  name: Forex Education ADA 5m
+  url: https://www.youtube.com/watch?v=h20Pzsg2_Ug
+  charts: [ADAUSD]
+  timeframe: M5
+  betreiber: forexeducationlive
+  kanal: Forex Education Live
+  art: bedingung
+- nr: 57
+  name: Gold Analyzer mit Heatmap
+  url: https://www.youtube.com/watch?v=3VstsarTbn0
+  charts: [XAUUSD]
+  timeframe: auto
+  kategorie: info
+  kanal: Forex Education Live
+  aktiv: true
+  betreiber: info 3VstsarTbn0
+- nr: 58
+  name: Gold Geldfluss und Liquidationen
+  url: https://www.youtube.com/watch?v=erGx4jkCaH0
+  charts: [XAUUSD]
+  timeframe: auto
+  kategorie: info
+  kanal: Forex Education Live
+  aktiv: true
+  betreiber: info erGx4jkCaH0
+- nr: 59
+  name: BTC Liquidation-Heatmap (Forex Education)
+  url: https://www.youtube.com/watch?v=TPaaes94bUY
+  charts: [BTCUSD]
+  timeframe: auto
+  kategorie: info
+  kanal: Forex Education Live
+  aktiv: true
+  betreiber: info TPaaes94bUY
+- nr: 60
+  name: TradeRadar Gold 1m
+  url: https://www.youtube.com/watch?v=DXA-QHO62wk
+  charts: [XAUUSD]
+  timeframe: M1
+  betreiber: traderadar
+  art: level
+  kanal: TradeRadar Live
+  handeln: false

@@ -28,6 +28,8 @@ SIZE = (1900, 1040)
 INNER = (1884, 1032)  # Größe des Fensterinhalts, dazu passt VIDEO
 HIDDEN_X = -6000  # links neben allen Bildschirmen
 VIDEO = (16, 99, 1327, 836)  # links, oben, rechts, unten: Lage des Videos bei dieser Fenstergröße
+BIG_SIZE = (2560, 1500)            # einzelnes Fenster für ein scharfes Bild in 1080p
+BIG_VIDEO = (16, 99, 1816, 1112)
 GEAR = (1190, 808)  # Zahnrad des Players
 PROFILE = ROOT / "state" / "edge-profil"
 ctypes.windll.user32.SetProcessDPIAware()
@@ -162,6 +164,18 @@ class StreamBrowser:
         _, _, w, hh = win32gui.GetClientRect(h)
         win32gui.SetWindowPos(h, 0, 0, 0, x1 - x0 + INNER[0] - w, y1 - y0 + INNER[1] - hh,
                               win32con.SWP_NOMOVE | win32con.SWP_NOZORDER | win32con.SWP_NOACTIVATE)
+
+    def grow(self, key: str) -> None:
+        """Fenster größer als der Bildschirm, damit das Video in 1080p Platz hat. Nur unsichtbar neben dem Bildschirm."""
+        win32gui.SetWindowPos(self.windows[key], 0, 0, 0, *BIG_SIZE, win32con.SWP_NOMOVE | win32con.SWP_NOZORDER | win32con.SWP_NOACTIVATE | 0x0400)
+
+    def shrink(self, key: str) -> None:
+        self._fit(self.windows[key])
+
+    def big_frame(self, key: str) -> np.ndarray | None:
+        img = self.window_image(key)
+        x0, y0, x1, y1 = BIG_VIDEO
+        return img[y0:y1, x0:x1].copy() if img is not None and (img.shape[1], img.shape[0]) == BIG_SIZE else None
 
     def show(self, visible: bool) -> None:
         self.visible = visible

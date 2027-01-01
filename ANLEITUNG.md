@@ -1,4 +1,4 @@
-# Signal-Bot V3.1: Bedienung
+# Signal-Bot V4: Bedienung
 
 Der Bot öffnet mehrere YouTube-Signal-Streams, liest die Signale aus den Charts, stimmt sie ab und
 verfolgt sie auf Papier. Orders gibt er nur, wenn du es einschaltest, und nur auf einem Demo-Konto.
@@ -10,6 +10,18 @@ Keine Anlageberatung. Die alte Fassung mit Konzept liegt in `alt/`.
 - **Schalter „Demo-Trades“:** aus = nur messen, an = der Bot handelt selbst auf dem Demo-Konto. Wirkt sofort.
 - **Märkte:** Bitcoin, Ethereum, XRP, Solana, ADA, Dogecoin und Gold einzeln ankreuzen. Mehr Coins gibt es bei
   RoboForex (MT5) nicht. Gold ist am Wochenende zu. Je mehr Märkte, desto mehr Fenster und Arbeitsspeicher.
+
+## Neu in V4
+- **Signal übertragen:** In der Spalte „In MT5“ auf „übertragen“ klicken. Das Fenster zeigt den Screenshot und die Werte. Du kannst sie ändern und dann „Zum Marktpreis“ oder „Als Limit-Order“ klicken. Das geht nur, wenn der Bot läuft, und nur auf dem Demo-Konto.
+- **Automatisch oder auf Knopfdruck:** Knopf „Demo-Trades“ oben. AUTOMATISCH = der Bot handelt jedes Signal selbst. AUF KNOPFDRUCK = er meldet nur, du überträgst selbst.
+- **Kurs schon weiter als der Einstieg:** Einstellungen, links, „Kurs schon weiter“. Zur Wahl stehen Limit-Order am Einstieg, sofort zum Marktpreis, oder „nah dran: Markt, sonst Limit“. Ist TP1 schon erreicht, wird immer nur ein Limit gesetzt.
+- **Zwei Orders bei einem Signal:** Nennt ein Stream mehrere Ziele, wird der Trade aufgeteilt. Jeder Teil hat sein eigenes Ziel, zusammen ist es ein Trade.
+- **Andere Kurse als im Stream:** Streams zeigen meist Binance, gehandelt wird bei RoboForex. Der Kursausgleich verschiebt Einstieg, SL und TP um genau diesen Unterschied. Im Reiter „Auswertung“ steht, ob das auf Papier besser war.
+- **Martingale-Leitern:** Läuft schon ein Trade, beginnt das nächste Signal auf einer neuen Leiter mit Stufe 1 (normale Größe). Jede Leiter merkt sich ihre Stufe.
+- **Durchschalten:** Zeiten und Internet. Nur wenige Streams sind offen, die anderen werden zum Beispiel alle 5 Minuten geprüft.
+- **Meldungen:** Knopf oben, neueste zuerst. Ein Signal anklicken öffnet den Screenshot.
+- **Bilder:** Plus, Minus, Mausrad oder „Einpassen“, mit der Maus verschieben. „In 1080p neu aufnehmen“ holt ein schärferes Bild, aber vom jetzigen Stand des Streams.
+- **Dashboard in MT5:** Im Navigator unter Indikatoren „SignalBot_Dashboard“ auf einen Chart ziehen. Es zeigt die letzten Signale mit den Knöpfen „Markt“ und „Limit“. Den Auftrag führt der Bot aus, er muss also laufen.
 
 ## Versionen
 - Im Ordner `versionen` liegt jede Version vollständig: `V1`, `V2` und so weiter. Was neu ist, steht in `VERSIONEN.md`.

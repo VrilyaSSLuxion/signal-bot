@@ -1,18 +1,22 @@
 """Anzeigen des Bedienfensters: Tabelle je Markt, Streams, Trades, Gewinn pro Tag und das kleine Stream-Fenster."""
 from __future__ import annotations
 
+import json
 import re
 import time
 import tkinter as tk
+from tkinter import ttk
 import webbrowser
 
 from . import auswertung as stats
-from .common import PICTURE_DIR, PREVIEW_DIR, RELOAD_FILE, STATUS_FILE, read_json, write_json
-from .levels import DEFAULTS, coin, fmt as price
+from .common import SHARP_FILE, MESSAGE_FILE, ORDER_DIR, PICTURE_DIR, PREVIEW_DIR, RELOAD_FILE, STATUS_FILE, load_switches, read_json, write_json
+from .levels import DEFAULTS, coin, fmt as price, next_ladder
 from .pool import all_streams, save_streams
-from .table import BLUE, CARD, DIM, FONT, GREEN, LINE, RED, TEXT, Table
+from .bild import Zoom, button
+from .stil import AMBER, BG, BLUE, CARD, DIM, EDGE, FONT, GOLD, GREEN, HEAD, LINE, RED, TEXT, paint
+from .table import Table
 
-BG, AMBER = "#12161f", "#f0a020"
+KINDS = {"": "Alle", "signal": "Signale", "trade": "Trades", "warnung": "Warnungen", "technik": "Technik"}
 SYMBOLS = sorted(DEFAULTS["lots"])
 NAMES = {"ADAUSD": "ADA (Cardano)", "BTCUSD": "BTC (Bitcoin)", "DOGEUSD": "DOGE (Dogecoin)", "ETHUSD": "ETH (Ethereum)", "SOLUSD": "SOL (Solana)",
          "XAUUSD": "XAU (Gold)", "XRPUSD": "XRP (Ripple)"}
@@ -29,7 +33,7 @@ MARKET_COLUMNS = (("markt", "Markt", 130, 0), ("balken", "Long / Short", 260, 4)
                   ("n", "Trades heute", 95, 0), ("gesamt", "Insgesamt", 95, 1), ("letzter", "Letzter Trade", 170, 1))
 HISTORY = (("id", "Nr.", 45, 0), ("auf", "Auf", 95, 0), ("signal", "Signal", 75, 0), ("markt", "Markt", 82, 0), ("entry", "Einstieg", 85, 1),
            ("sl", "Stop-Loss", 85, 1), ("tp", "Take-Profit", 85, 1), ("crv", "Chance-Risiko", 100, 0), ("stream", "Stream", 170, 3),
-           ("art", "Art", 165, 1), ("status", "Ergebnis", 165, 2), ("zu", "Zu", 95, 0), ("bild", "Screenshot", 88, 0), ("sehen", "Ansehen", 80, 0))
+           ("art", "Art", 165, 1), ("status", "Ergebnis", 165, 2), ("zu", "Zu", 95, 0), ("bild", "Screenshot", 88, 0), ("sehen", "Ansehen", 80, 0), ("mt5", "In MT5", 95, 0))
 
 
 def is_today(ts: float | None) -> bool:
@@ -59,74 +63,290 @@ class Views:
         if not nr:
             return
         if self.big is None or not self.big.winfo_exists():
-            self.big = tk.Toplevel(self.root, bg=BG)
+            self.big = Zoom(self.root, "", 50 if small else 100)
             self.big.attributes("-topmost", True)
-            row = tk.Frame(self.big, bg=BG)
-            row.pack(side="bottom", fill="x")
-            self.big_label = tk.Label(self.big, bg=BG)
-            self.big_label.pack(fill="both", expand=True)
-            for title, cmd, color in (("Größer / kleiner", lambda: self._size_big(not self.big_small), LINE),
-                                      ("↻  Neu laden", lambda: self.reload([self.big_nr]), BLUE),
-                                      ("In YouTube öffnen", lambda: self.open_youtube(self.big_nr), LINE)):
-                b = self._button(row, title, cmd, color)
-                b.config(font=(FONT, 9, "bold"), padx=10, pady=3)
-                b.pack(side="left", padx=4, pady=4)
+            for title, cmd in (("In YouTube öffnen", lambda: self.open_youtube(self.big_nr)), ("↻  Neu laden", lambda: self.reload([self.big_nr]))):
+                button(self.big.tools, title, cmd).pack(side="right", padx=3)
+            self.big.open_at(*((760, 430) if small else (1310, 800)))
         if nr != self.big_nr:
             (PREVIEW_DIR / "gross.png").unlink(missing_ok=True)
-        self.big_nr = nr
-        self.big.title(f"Stream {nr}: {self.stream_entry(nr).get('name', '')}, nur Ansicht")
-        self._size_big(small)
+            self.big.say("Bild kommt gleich ...")
+        self.big_nr, self.big.stamp = nr, None
+        name = self.stream_entry(nr).get("name", "")
+        self.big.title(f"Stream {nr}: {name}, nur Ansicht")
+        self.big.head.config(text=f"{nr}  {name}"[:40])
         self.big.lift()
 
     def open_big(self, nr: int) -> None:
         self.view(nr, small=False)
 
-    def _size_big(self, small: bool) -> None:
-        self.big_small = small
-        w, h = (640, 398) if small else (1280, 758)
-        x = self.root.winfo_screenwidth() - w - 30 if small else 60
-        self.big.geometry(f"{w}x{h}+{x}+40")
-        self.big_label.stamp = None
-
     def show_big(self, streams: dict) -> None:
+        import cv2  # erst hier, das Fenster soll schnell starten
+        import numpy as np
         stand = next((r["stand"] for r in streams.values() if r["nr"] == self.big_nr), None)
         path, is_open = PREVIEW_DIR / "gross.png", bool(stand) and not stand.startswith("wartet")
         try:
             if is_open and path.exists():
-                if (stamp := path.stat().st_mtime) != getattr(self.big_label, "stamp", None):
-                    img = tk.PhotoImage(data=path.read_bytes())
-                    img = img.subsample(2) if self.big_small else img
-                    self.big_label.config(image=img, text="")
-                    self.big_label.image, self.big_label.stamp = img, stamp
+                if (stamp := path.stat().st_mtime) != self.big.stamp:
+                    self.big.set_image(cv2.imdecode(np.frombuffer(path.read_bytes(), np.uint8), cv2.IMREAD_COLOR))
+                    self.big.stamp = stamp
                 return
-        except (OSError, tk.TclError):
+        except (OSError, tk.TclError, cv2.error):
             return  # wird gerade geschrieben
-        self.big_label.config(image="", fg=DIM, font=(FONT, 12), text="Bild kommt gleich ..." if is_open else
-                              "Dieser Stream ist gerade nicht geöffnet.\n„Neu laden“ holt ihn nach vorn.")
+        self.big.say("Bild kommt gleich ..." if is_open else "Dieser Stream ist gerade nicht geöffnet.\n„Neu laden“ holt ihn nach vorn.")
 
+    # ---------- Screenshot vom Signal und Übertragen in MT5 ----------
     def show_picture(self, file: str) -> None:
-        """Screenshot, der beim Signal gemacht wurde, in einem eigenen Fenster."""
-        import cv2  # erst hier, das Fenster soll schnell starten
+        self._signal_window("Screenshot vom Signal", file)
+
+    def _signal_window(self, title: str, file: str) -> None:
+        import cv2
+        import numpy as np
+        if self.signal is not None and self.signal.winfo_exists():
+            self.signal.destroy()
+        self.signal = w = Zoom(self.root, title)
+        w.entry = None
+        try:
+            img = cv2.imdecode(np.frombuffer((PICTURE_DIR / file).read_bytes(), np.uint8), cv2.IMREAD_COLOR) if file else None
+        except OSError:
+            img = None
+        w.open_at(1330, 930, 30)
+        if img is None:
+            w.say("Zu diesem Signal gibt es kein Bild." if not file else "Der Screenshot ist nicht mehr da. Bilder werden nach 30 Tagen gelöscht.")
+        else:
+            w.after(60, lambda: w.winfo_exists() and w.set_image(img))
+        w.lift()
+        w.focus_force()
+
+    def show_trade(self, kind: str, trade_id: int) -> None:
+        """Screenshot und darunter die Werte des Signals, mit Knöpfen zum Übertragen in MT5."""
+        if not (e := self.trade_entry(kind, trade_id)):
+            return
+        long_ = e["richtung"] == "long"
+        self._signal_window(f"Signal Nr. {trade_id}", e.get("bild", ""))
+        w, foot = self.signal, tk.Frame(self.signal.foot, bg=CARD, padx=12, pady=8, highlightthickness=2, highlightbackground=EDGE)
+        foot.pack(fill="x")
+        w.head.config(text=f"{'▲ Long' if long_ else '▼ Short'} {coin(e['symbol'])}   Stream {' + '.join(f"{n} {s}" for n, s in zip(e.get('nr') or [], e['streams'])) or ' + '.join(e['streams'])}   {time.strftime('%d.%m. %H:%M', time.localtime(e['ts']))}",
+                      fg=GREEN if long_ else RED)
+        w.kind, w.sent, w.fields = kind, 0.0, {}
+        w.file, w.nr = e.get("bild", ""), (e.get("nr") or [0])[0]
+        w.sharp_file = w.file.removesuffix(".jpg") + "_scharf.jpg"
+        w.sharp = button(w.tools, "", self.sharp_picture)
+        if w.file and w.nr:
+            w.sharp.pack(side="left")
+        w.is_sharp, w.asked = False, 0.0
+        self.show_sharp({})
+        row, goals = tk.Frame(foot, bg=CARD), (e.get("tps") or [e["tp"]]) + [None, None]
+        row.pack(fill="x")
+
+        def text(v):
+            return price(v).replace(" ", "") if v else ""
+        for key, title, value, color in (("entry", "Einstieg", text(e["entry"]), TEXT), ("sl", "Stop-Loss", text(e["sl"]), RED), ("tp1", "Take-Profit 1", text(goals[0]), GREEN),
+                                         ("tp2", "Take-Profit 2", text(goals[1]), GREEN), ("tp3", "Take-Profit 3", text(goals[2]), GREEN), ("lot", "Lot (leer = Bot)", "", TEXT)):
+            box = tk.Frame(row, bg=CARD)
+            box.pack(side="left", padx=(0, 10))
+            tk.Label(box, text=title, bg=CARD, fg=DIM, font=(FONT, 9)).pack(anchor="w")
+            w.fields[key] = f = tk.Entry(box, width=11, bg=LINE, fg=color, insertbackground=TEXT, relief="flat", font=(FONT, 12, "bold"))
+            f.insert(0, value)
+            f.pack(ipady=3)
+        w.buttons = []
+        for title, way, color in (("Als Limit-Order", "limit", EDGE), ("Zum Marktpreis", "markt", "#17804f")):
+            b = button(row, title, lambda x=way: self.send_order(x), color)
+            b.pack(side="right", padx=4, ipady=5)
+            w.buttons.append(b)
+        w.info = tk.Label(foot, bg=CARD, fg=DIM, font=(FONT, 10), anchor="w", justify="left", wraplength=1250)
+        w.info.pack(fill="x", pady=(6, 0))
+        w.entry = trade_id
+        self.watch_signal(read_json(STATUS_FILE, {}), None)
+
+    def _load_picture(self, file: str) -> bool:
+        import cv2
         import numpy as np
         try:
             img = cv2.imdecode(np.frombuffer((PICTURE_DIR / file).read_bytes(), np.uint8), cv2.IMREAD_COLOR)
-        except OSError:
-            self.popup("Der Screenshot ist nicht mehr da. Bilder werden nach 30 Tagen gelöscht.")
+        except (OSError, cv2.error):
+            return False
+        if img is not None:
+            self.signal.set_image(img)
+        return img is not None
+
+    def sharp_picture(self) -> None:
+        """Umschalten zwischen dem Bild vom Signal und dem scharfen, oder das scharfe erst aufnehmen lassen."""
+        w = self.signal
+        if (PICTURE_DIR / w.sharp_file).exists():
+            w.is_sharp = not w.is_sharp
+            self._load_picture(w.sharp_file if w.is_sharp else w.file)
+        elif str(self.stop_btn["state"]) != "normal":
+            w.sharp.config(text="Bot läuft nicht")
             return
-        scale = min(1.0, (self.root.winfo_screenwidth() - 60) / img.shape[1], (self.root.winfo_screenheight() - 130) / img.shape[0])
-        if scale < 1:
-            img = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
-        if self.picture is None or not self.picture.winfo_exists():
-            self.picture = tk.Toplevel(self.root, bg=BG)
-            self.picture.bind("<Escape>", lambda _: self.picture.destroy())
-            self.picture_label = tk.Label(self.picture, bg=BG)
-            self.picture_label.pack()
-        self.picture_label.image = tk.PhotoImage(data=cv2.imencode(".png", img, [cv2.IMWRITE_PNG_COMPRESSION, 1])[1].tobytes())
-        self.picture_label.config(image=self.picture_label.image)
-        self.picture.title("Screenshot vom Signal")
-        self.picture.geometry("+30+20")
-        self.picture.lift()
-        self.picture.focus_force()
+        else:
+            w.asked = time.time()
+            write_json(SHARP_FILE, {"ts": w.asked, "nr": w.nr, "bild": w.file})
+        self.show_sharp({})
+
+    def show_sharp(self, d: dict) -> None:
+        w, s = self.signal, d.get("scharf") or {}
+        if w.asked and (PICTURE_DIR / w.sharp_file).exists():
+            w.asked = 0.0
+            w.is_sharp = self._load_picture(w.sharp_file)
+        if w.asked:
+            failed = (s.get("bild") == w.file and s.get("ende") and d.get("ts", 0) > w.asked + 5) or time.time() - w.asked > 180
+            w.sharp.config(text="Ging nicht, noch einmal" if failed else f"1080p wird geholt ... {time.time() - w.asked:.0f} s", state="normal" if failed else "disabled")
+        elif (PICTURE_DIR / w.sharp_file).exists():
+            w.sharp.config(text="Bild vom Signal" if w.is_sharp else "Scharfes Bild", state="normal")
+        else:
+            w.sharp.config(text="In 1080p neu aufnehmen", state="normal")
+
+    def _values(self) -> dict | None:
+        """Was in den Feldern steht, None bei einer ungültigen Zahl."""
+        out = {}
+        for key, f in self.signal.fields.items():
+            raw = f.get().replace(" ", "").replace(",", ".")
+            try:
+                out[key] = float(raw) if raw else None
+            except ValueError:
+                return None
+            if out[key] is not None and not 0 < out[key] < 1e9:
+                return None
+        return out if out["entry"] and out["sl"] and (out["tp1"] or out["tp2"] or out["tp3"]) else None
+
+    def send_order(self, way: str) -> None:
+        """Nur dieser Klick löst die Order aus. Ausführen und prüfen macht der Bot, und nur auf dem Demo-Konto."""
+        w, v = self.signal, self._values()
+        if v is None:
+            w.info.config(text="Bitte die Zahlen prüfen: Einstieg, Stop-Loss und mindestens ein Take-Profit müssen drinstehen.", fg=RED)
+            return
+        if str(self.stop_btn["state"]) != "normal":
+            w.info.config(text="Der Bot läuft nicht. Bitte zuerst oben auf „Starten“ klicken.", fg=RED)
+            return
+        ORDER_DIR.mkdir(exist_ok=True)
+        w.sent = time.time()
+        write_json(ORDER_DIR / f"{w.kind}_{w.entry}.json", {"ts": w.sent, "art": w.kind, "id": w.entry, "weg": way, "entry": v["entry"], "sl": v["sl"],
+                                                            "tps": [v[k] for k in ("tp1", "tp2", "tp3") if v[k]], "lot": v["lot"]})
+        for b in w.buttons:
+            b.config(state="disabled")
+        w.info.config(text="Wird übertragen ...", fg=AMBER)
+
+    def watch_signal(self, d: dict, active: bool | None) -> None:
+        """Unter den Feldern: Kurs von jetzt, Lot und Verlust. Nach dem Klick das Ergebnis."""
+        w = self.signal
+        if w is None or not w.winfo_exists() or not w.entry or not (e := self.trade_entry(w.kind, w.entry)):
+            return
+        self.show_sharp(d)
+        if w.sent:
+            answer = next((m for m in reversed(self.messages) if m["ts"] >= w.sent and m["art"] in ("trade", "warnung") and f"Signal Nr. {w.entry} " in m["text"]), None)
+            if answer:
+                good = answer["art"] == "trade"
+                w.info.config(text=answer["text"], fg=GREEN if good else RED)
+                if not good:  # noch einmal versuchen dürfen
+                    w.sent = 0.0
+                    w.hold = time.time()
+                    for b in w.buttons:
+                        b.config(state="normal")
+            elif time.time() - w.sent > 60:
+                w.info.config(text="Keine Antwort vom Bot. Bitte in MT5 nachsehen, ob die Order da ist.", fg=RED)
+            return
+        if e["demo"] or e["status"] == "wartet":
+            for b in w.buttons:
+                b.config(state="disabled")
+            w.info.config(text="Dieses Signal ist schon in MT5." if e["status"] in ("läuft", "wartet") else "Dieses Signal wurde schon gehandelt.", fg=GREEN)
+            return
+        if time.time() - getattr(w, "hold", 0) < 12:
+            return  # die Fehlermeldung erst lesen lassen
+        b, v = d.get("beispiele", {}).get(e["symbol"]), self._values()
+        if not b or not v:
+            w.info.config(text="Gerade kein Kurs, der Bot läuft nicht oder der Markt ist zu." if not b else "Bitte die Zahlen prüfen.", fg=AMBER)
+            return
+        risk, per_lot = abs(v["entry"] - v["sl"]), b["verlust"] / b["volume"] / b["sl_abstand"] if b["volume"] and b["sl_abstand"] else 0
+        fixed = self.size.get() == "Feste Lotgröße"
+        lot = v["lot"] or (b["volume"] if fixed or not risk else b["volume"] * b["sl_abstand"] / risk)
+        ladder, step = next_ladder(s := load_switches(self.cfg), self.trades["closed"], self.trades["open"] + [t for t in self.trades.get("limit", []) if "grund" not in t], e["symbol"], e["streams"])
+        if step and not v["lot"]:  # wie _trade_size im Bot: über der Verlustgrenze wird die Erhöhung gekürzt
+            factor, share = s["martingale"]["faktor"] ** step, 100 * lot * per_lot * risk / b["equity"] if b.get("equity") else 0
+            if share * factor > s["martingale"]["max_verlust"]:
+                factor = max(1.0, s["martingale"]["max_verlust"] / share)
+            lot *= factor
+        ladder_text = f" (Martingale Leiter {ladder}, Stufe {step + 1})" if step and not v["lot"] else ""
+        goal = v["tp1"] or v["tp2"] or v["tp3"]
+        long_ = e["richtung"] == "long"
+        over = ((b["kurs"] >= goal) or (b["kurs"] <= v["sl"])) if long_ else ((b["kurs"] <= goal) or (b["kurs"] >= v["sl"]))
+        w.info.config(fg=AMBER if over else DIM, text=f"Kurs jetzt {price(b['kurs'])}.  Etwa {lot:.2f} Lot{ladder_text}, Verlust beim Stop-Loss etwa {lot * per_lot * risk:.0f} USD, Chance-Risiko 1 : {abs(goal - v['entry']) / risk if risk else 0:.1f}."
+                      + ("  Achtung: Stop-Loss oder Ziel ist beim jetzigen Kurs schon erreicht." if over else "  Nur Demo-Konto."))
+
+    # ---------- Meldungen ----------
+    def open_messages(self) -> None:
+        if self.messages_win is not None and self.messages_win.winfo_exists():
+            self.messages_win.destroy()
+            return
+        self.messages_win = w = tk.Toplevel(self.root, bg=BG)
+        w.title("Meldungen")
+        w.geometry(f"820x{min(700, w.winfo_screenheight() - 160)}+{max(0, self.root.winfo_rootx() + self.root.winfo_width() - 860)}+{self.root.winfo_rooty() + 60}")
+        tk.Label(w, text="Meldungen", bg=BG, fg=GOLD, font=(FONT, 15, "bold")).pack(anchor="w", padx=14, pady=(10, 2))
+        bar = tk.Frame(w, bg=BG)
+        bar.pack(fill="x", padx=8)
+        self.message_buttons = self._choices(bar, KINDS, self.choose_messages)
+        tk.Label(bar, text="Neueste oben. Signal anklicken = Screenshot und Übertragen", bg=BG, fg=DIM, font=(FONT, 9)).pack(side="right", padx=8)
+        box = tk.Frame(w, bg=CARD, highlightthickness=1, highlightbackground=EDGE)
+        box.pack(fill="both", expand=True, padx=14, pady=10)
+        self.box = t = tk.Text(box, wrap="word", state="disabled", font=(FONT, 10), bg=CARD, fg=TEXT, relief="flat", padx=10, pady=8, spacing1=3, spacing3=3, cursor="arrow")
+        down = ttk.Scrollbar(box, command=t.yview)
+        t.config(yscrollcommand=down.set)
+        down.pack(side="right", fill="y")
+        t.pack(side="left", fill="both", expand=True)
+        for tag, color in (("zeit", GOLD), ("neu", AMBER), ("signal", TEXT), ("trade", GREEN), ("warnung", RED), ("technik", DIM)):
+            t.tag_configure(tag, foreground=color)
+        t.tag_configure("tag", foreground=GOLD, font=(FONT, 10, "bold"), spacing1=8)
+        self.new_since, self.message_kind = self.read_until, ""
+        w.bind("<Escape>", lambda _: w.destroy())
+        self.draw_messages()
+
+    def choose_messages(self, kind: str) -> None:
+        self.message_kind = kind
+        self.draw_messages()
+
+    def draw_messages(self) -> None:
+        t, day = self.box, ""
+        self._mark(self.message_buttons, self.message_kind)
+        t.config(state="normal")
+        top = t.yview()[0]
+        t.delete("1.0", "end")
+        for m in reversed([m for m in self.messages if self.message_kind in ("", m["art"])][-400:]):
+            if (d := time.strftime("%d.%m.%Y", time.localtime(m["ts"]))) != day:
+                day = d
+                t.insert("end", ("Heute, " if is_today(m["ts"]) else "") + d + "\n", "tag")
+            t.insert("end", time.strftime("%H:%M  ", time.localtime(m["ts"])), "zeit")
+            if m["ts"] > self.new_since:
+                t.insert("end", "neu  ", "neu")
+            tags = [m["art"]]
+            if m.get("id"):
+                tags.append(link := f"s{m['id']}")
+                t.tag_bind(link, "<Button-1>", lambda _, i=m["id"]: self.show_trade("gemeinsam", i))
+            t.insert("end", m["text"] + "\n", tuple(tags))
+        t.config(state="disabled")
+        t.yview_moveto(top)
+        self.read_until = time.time()
+        write_json(MESSAGE_FILE.with_name("meldungen_gelesen.json"), {"ts": self.read_until})
+
+    def show_messages(self) -> None:
+        """Neue Meldungen einlesen und am Knopf die ungelesenen zählen."""
+        try:
+            stamp = MESSAGE_FILE.stat().st_mtime
+        except OSError:
+            return
+        fresh = stamp != self.messages_stamp
+        if fresh:
+            self.messages_stamp = stamp
+            out = []
+            for line in MESSAGE_FILE.read_text(encoding="utf-8", errors="replace").splitlines()[-1000:]:
+                try:
+                    out.append(json.loads(line))
+                except ValueError:
+                    pass  # wird gerade geschrieben
+            self.messages = out
+            if self.messages_win is not None and self.messages_win.winfo_exists():
+                self.draw_messages()
+        new = sum(m["ts"] > self.read_until for m in self.messages)
+        self.bell.config(text=f"Meldungen ({min(new, 99)}{'+' if new > 99 else ''})" if new else "Meldungen")
 
     def view_last_signal(self) -> None:
         if signals := read_json(STATUS_FILE, {}).get("signale"):
@@ -192,14 +412,14 @@ class Views:
         return [nr for nr in self.trade_entry(kind, trade_id).get("nr", []) if nr]
 
     def click_trade(self, kind: str, trade_id: int, col: str = "sehen") -> None:
-        if col == "bild" and (file := self.trade_entry(kind, trade_id).get("bild")):
-            self.show_picture(file)
+        if col == "mt5" or (col == "bild" and self.trade_entry(kind, trade_id).get("bild")):
+            self.show_trade(kind, trade_id)
         elif col in ("sehen", "status") and (numbers := self.trade_streams(kind, trade_id)):
             self.view(numbers[0])
 
     def trade_menu(self, kind: str, trade_id: int) -> list:
         file = self.trade_entry(kind, trade_id).get("bild")
-        first = [("Screenshot vom Signal", lambda: self.show_picture(file)), None] if file else []
+        first = [("Screenshot und in MT5 übertragen" if file else "In MT5 übertragen", lambda: self.show_trade(kind, trade_id)), None]
         return first + [(f"Stream {nr}: {what}", lambda f=f, n=nr: f(n)) for nr in self.trade_streams(kind, trade_id)
                 for what, f in (("Mini-Ansicht", self.view), ("In YouTube öffnen", self.open_youtube))]
 
@@ -249,7 +469,9 @@ class Views:
         note = f"NEU um {time.strftime('%H:%M', time.localtime(c['neu']))}" if new else "gelesen, älteres Signal"
         if tf.startswith(("D1", "W1", "H2", "H12", "M3 ", "M45", "?")):
             note = "Zeitebene zählt nicht mit" if tf[0] != "?" else "Zeitebene unklar, zählt nicht"
-        return z | {"ok": ("✔", GREEN), "signal": ("▲ LONG" if long_ else "▼ SHORT", GREEN if long_ else RED),
+        if state.startswith("wartet") and not new:
+            note = state.removeprefix("wartet, ")
+        return z | {"ok": ("✔", GREEN if not state.startswith("wartet") else DIM), "signal": ("▲ LONG" if long_ else "▼ SHORT", GREEN if long_ else RED),
                     "entry": (price(c["entry"]), TEXT, c["entry"]), "sl": (price(c["sl"]), RED if c["sl"] else DIM, c["sl"]),
                     "tp": (price(c["tp"]), GREEN if c["tp"] else DIM, c["tp"]), "stand": (note, AMBER if new else DIM)}
 
@@ -302,7 +524,7 @@ class Views:
         self.tiles["long"].config(text=f"▲ {f['up']}", fg=GREEN)
         self.short_label.config(text=f"▼ {f['down']}", fg=RED)
         for sym, b in self.chips.items():
-            b.config(bg=BLUE if sym == self.market else LINE)
+            paint(b, BLUE if sym == self.market else LINE)
 
     # ---------- Reiter "Historie" ----------
     def _bar(self, page) -> tk.Frame:
@@ -323,7 +545,7 @@ class Views:
     @staticmethod
     def _mark(buttons: dict, chosen) -> None:
         for key, b in buttons.items():
-            b.config(bg=BLUE if key == chosen else LINE)
+            paint(b, BLUE if key == chosen else LINE)
 
     def _history_tab(self, tabs) -> None:
         page = tk.Frame(tabs, bg=CARD)
@@ -451,7 +673,9 @@ class Views:
         self.rating_note = tk.Label(page, bg=CARD, fg=DIM, font=(FONT, 9), anchor="w", text=(
             "„Handeln“ und „Beobachten“ anklicken schaltet um.  Handeln AUS = der Stream wird weiter gemessen, aber nur auf Papier.  "
             "Beobachten AUS = er wird gar nicht mehr geöffnet.  Rot = mindestens 3 Verlusttage in Folge."))
-        self.rating_note.pack(fill="x", padx=8, pady=(4, 2))
+        self.rating_note.pack(fill="x", padx=8, pady=(4, 0))
+        self.compare_note = tk.Label(page, bg=CARD, fg=GOLD, font=(FONT, 9), anchor="w")
+        self.compare_note.pack(fill="x", padx=8, pady=(0, 2))
         self.rating = Table(page, [("nr", "Nr.", 45, 0), ("name", "Stream", 210, 3), ("handeln", "Handeln", 75, 0), ("an", "Beobachten", 90, 0),
                                    ("n", "Trades", 60, 0), ("quote", "Quote", 60, 0), ("heute", "Heute", 80, 1), ("tage", "Letzte 5 Tage (heute rechts)", 290, 2),
                                    ("folge", "Verlusttage", 90, 0), ("gesamt", "Insgesamt", 95, 1), ("pquote", "Papier-Quote", 110, 0),
@@ -466,7 +690,18 @@ class Views:
             self.fill_pool()
             self.show_rating()
 
+    def show_compare(self) -> None:
+        """Bringt der Kursausgleich etwas? Dieselben Signale auf Papier mit und ohne ihn."""
+        done = [e for e in self.trades.get("vergleich", []) if e["mit"]["R"] is not None and e["ohne"]["R"] is not None]
+        if not done:
+            self.compare_note.config(text="Kursausgleich: Der Vergleich mit und ohne läuft, es gibt noch kein fertiges Signal.")
+            return
+        a, b = (sum(e[k]["R"] for e in done) for k in ("mit", "ohne"))
+        end = "noch zu wenig für ein Urteil" if len(done) < 50 else "mit Ausgleich besser" if a > b else "ohne Ausgleich besser"
+        self.compare_note.config(text=f"Kursausgleich auf Papier, {len(done)} Signale: mit {a:+.1f} R, ohne {b:+.1f} R ({end}). 1 R = der Betrag, den ein Stop-Loss kostet.")
+
     def show_rating(self) -> None:
+        self.show_compare()
         closed, paper = self.trades.get("closed", []), stats.paper(self.trades)
         rows = []
         for x in [x for x in all_streams() if x.get("kategorie") != "info"]:
@@ -511,7 +746,7 @@ class Views:
         else:
             result = ("läuft", AMBER)
         if e["demo"]:
-            kind = f"{'Limit' if e.get('order') else 'Demo'} {e['lot']:g} Lot" + (f", Stufe {e['stufe']}" if e.get("stufe") else "")
+            kind = f"{'Limit' if e.get('order') else 'Demo'} {e['lot']:g} Lot" + (", von Hand" if e.get("hand") else "") + (f", Leiter {e['leiter']}" if e.get("leiter", 1) > 1 else "") + (f", Stufe {e['stufe'] + 1}" if e.get("stufe") or e.get("leiter", 1) > 1 else "")
         else:
             why = e.get("hinweis", "")
             kind = f"Limit {e['lot']:g} Lot" if e["status"] == "wartet" else ("" if e["status"] == "ausgelassen" else "Papier: ") + (re.sub(r"Spread zu groß \((\d+ %).*", r"Spread \1 vom SL", why) if why else "nur messen")
@@ -525,4 +760,5 @@ class Views:
             "entry": (price(e["entry"]), TEXT, e["entry"]), "sl": (price(e["sl"]), RED, e["sl"]), "tp": (price(e["tp"]), GREEN, e["tp"]),
             "crv": (f"1 : {ratio:.1f}".replace(".", ",") if ratio else "–", TEXT, ratio),
             "stream": (f"{'+'.join(map(str, e['nr']))}  {' + '.join(e['streams'])}", TEXT, e["nr"][0] if e["nr"] else 0), "art": (kind, DIM),
-            "status": result, "zu": (clock(e.get("ende")), DIM, e.get("ende")), "bild": ("zeigen", BLUE) if e.get("bild") else ("–", DIM), "sehen": ("ansehen", BLUE)}}
+            "status": result, "zu": (clock(e.get("ende")), DIM, e.get("ende")), "bild": ("zeigen", BLUE) if e.get("bild") else ("–", DIM), "sehen": ("ansehen", BLUE),
+            "mt5": ("✔ drin", GREEN) if e["demo"] else ("✔ Limit", GREEN) if e["status"] == "wartet" else ("übertragen", BLUE)}}

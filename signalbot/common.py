@@ -14,7 +14,7 @@ from .levels import clean
 ROOT = Path(__file__).resolve().parent.parent
 STATE_DIR = ROOT / "state"
 STATE_DIR.mkdir(exist_ok=True)
-VERSION = "V3.1"
+VERSION = "V4"
 RESTART_CODE = 42            # damit bittet der Bot um einen frischen Neustart
 
 PAUSE_FILE = STATE_DIR / "PAUSED"
@@ -33,6 +33,9 @@ PREVIEW_FILE = STATE_DIR / "vorschau.json"   # {"ts": Anforderung, "gross": Stre
 SPREAD_FILE = STATE_DIR / "spread.json"      # normaler Spread je Markt, schreibt signalbot.spread
 QUALITY_FILE = STATE_DIR / "qualitaet.json"  # welchem Stream 480p reicht
 PICTURE_DIR = STATE_DIR / "bilder"           # Screenshot zu jedem neuen Signal
+MESSAGE_FILE = STATE_DIR / "meldungen.jsonl"   # alle Meldungen und Signale, zum Nachlesen
+SHARP_FILE = STATE_DIR / "scharf.json"      # Wunsch aus dem Bedienfenster: {"ts", "nr", "bild"} noch einmal in 1080p
+ORDER_DIR = STATE_DIR / "auftraege"          # Klick auf „In MT5“ im Bedienfenster: ein Auftrag je Datei
 WATCH_LOG = STATE_DIR / "lesbar.jsonl"      # wann welcher Stream lesbar war, für den Backtest
 
 

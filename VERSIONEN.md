@@ -1,5 +1,16 @@
 # Versionen
 
+## V4 (01.01.2027)
+- Signale auf Knopfdruck in MT5 übertragen, als Limit-Order oder zum Marktpreis: im Fenster vom Screenshot, in der Spalte „In MT5“ oder mit dem neuen Dashboard direkt in MT5
+- „Kurs schon weiter“ einstellbar: Limit-Order am Einstieg, sofort zum Marktpreis, oder nah dran Markt und sonst Limit
+- Mehrere Trades je Stream, Martingale mit eigener Leiter für jeden Trade
+- Durchschalten: wenige Fenster offen, alle Streams werden reihum gelesen, Abstand einstellbar
+- Knopf „Meldungen“ mit allen früheren Meldungen
+- Bilder mit Plus, Minus und Einpassen, Streamnummer im Screenshot, neues Bild in 1080p auf Wunsch
+- Kursausgleich: Vergleich mit und ohne auf Papier (Reiter „Auswertung“)
+- Neuer Stil in Schwarz, Violett und Gold
+- Behoben: grüne Felder der ForexLia-Tabelle galten als Kaufsignal, alte Schilder wurden als neu gemeldet, Durchschalten stand bei vollem Speicher still
+
 ## V3.1 (28.12.2026)
 - „TP1, Rest SL“ wird richtig angezeigt, auch wenn der Rest vor TP1 am SL war
 - Ein Ziel, das beim Einstieg schon so gut wie erreicht ist, wird übersprungen, seine Lot geht an die anderen Ziele
