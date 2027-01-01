@@ -111,8 +111,12 @@ class Views:
         self.big.say("Bild kommt gleich ..." if is_open else "Dieser Stream ist gerade nicht geöffnet.\n„Neu laden“ holt ihn nach vorn.")
 
     # ---------- Screenshot vom Signal und Übertragen in MT5 ----------
-    def show_picture(self, file: str) -> None:
-        self._signal_window("Signale", file, file, "Screenshot", TEXT)
+    def show_picture(self, file: str, nr: int = 0) -> None:
+        if self._signal_window("Signale", file, file, "Screenshot", TEXT) and nr:
+            self._youtube_button(self.signal, nr)
+
+    def _youtube_button(self, w: Page, nr: int) -> None:
+        button(w.tools, "▶  In YouTube öffnen", lambda: self.open_youtube(nr)).pack(side="left", padx=(0, 6))
 
     def _signal_window(self, title: str, file: str, key, label: str, color: str) -> bool:
         """Neuer Tab im Signal-Fenster. False, wenn es den Tab schon gibt, dann wird nur dorthin gewechselt."""
@@ -160,6 +164,8 @@ class Views:
         w.kind, w.sent, w.fields, w.under, w.money = kind, 0.0, {}, {}, None
         w.file, w.nr = e.get("bild", ""), (e.get("nr") or [0])[0]
         w.sharp_file = w.file.removesuffix(".jpg") + "_scharf.jpg"
+        if w.nr:
+            self._youtube_button(w, w.nr)
         w.sharp = button(w.tools, "", self.sharp_picture)
         if w.file and w.nr:
             w.sharp.pack(side="left")

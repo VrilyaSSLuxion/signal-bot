@@ -1,4 +1,4 @@
-# Signal-Bot V4.6: Bedienung
+# Signal-Bot V4.7: Bedienung
 
 Der Bot öffnet mehrere YouTube-Signal-Streams, liest die Signale aus den Charts, stimmt sie ab und
 verfolgt sie auf Papier. Orders gibt er nur, wenn du es einschaltest, und nur auf einem Demo-Konto.
@@ -53,6 +53,8 @@ Keine Anlageberatung. Die alte Fassung mit Konzept liegt in `alt/`.
   Magic Number der Trades steckt. Zeigt ein Stream zwei Märkte, hat er zwei Zeilen: 1a und 1b.
 - **Sortieren:** Klick auf einen Spaltentitel (Nr., An, Name, Markt, Zeit, Link), noch ein Klick dreht um, der dritte stellt das Alphabet wieder her.
 - **Gesamtübersicht:** „Trades und Signale“, Reiter „Historie“, Knopf „Gesamt“. Profit-Faktor über 1 heißt: mehr gewonnen als verloren.
+- **Statuszeile oben:** Sie zeigt, welcher Stream gerade gelesen wird, den wievielten Durchlauf der Bot heute macht, wie viele Streams schon dran waren und wie lange es etwa noch dauert. Anklicken öffnet eine Übersicht mit allen Streams und den letzten Durchläufen. Streams mit schnellen Signalen bleiben immer offen und zählen nicht mit.
+- **Bild zu einem Signal:** Oben gibt es jetzt auch „In YouTube öffnen“.
 - **Meldungen rechts unten:** Das ✕ oben rechts schließt die Meldung sofort, die anderen rücken nach. Sonst verschwindet sie nach 20 bis 30 Sekunden.
 - **Spalte „Martingale“:** „3 von 9“ = dritte Größe der Reihe, neun sind erlaubt (die normale und acht Erhöhungen). Trades vor V4.5 zeigen nur die Stufe.
 - **Nur echte Livestreams:** Der Bot fragt YouTube alle 10 Minuten, ob ein Stream wirklich live ist, und noch einmal direkt vor jedem neuen Signal.

@@ -19,6 +19,7 @@ from .common import ROOT, VERSION, STATE_DIR, STATUS_FILE, STOP_FILE, TRADES_FIL
 from .common import FRESH_FILE, PREVIEW_DIR, PREVIEW_FILE, RELOAD_FILE, SWITCH_FILE
 from .levels import LIMITS, TIMEFRAMES, clock, coin, fmt as price
 from .bild import Tabs, Zoom
+from .fortschritt import Progress
 from .pool import POOL_FILE, all_streams, check, clean_url, next_nr, save_streams
 from .stil import AMBER, BAD, BG, BLUE, CARD, DIM, EDGE, FONT, GOLD, GREEN, HEAD, LINE, RED, TEXT, paint
 from .table import Hint, Table
@@ -42,6 +43,19 @@ SIZES = {"Festes Risiko in USD": "usd", "Risiko in % vom Konto": "risiko", "Fest
 LATE = {"Limit-Order am Einstieg": "limit", "sofort zum Marktpreis": "markt", "nah dran: Markt, sonst Limit": "nah"}
 TP_PARTS = {"je ein Drittel": "drittel", "70 %, 15 %, 15 %": "70", "50 %, 30 %, 20 %": "50", "alles bei TP1": "tp1"}
 KINDS = {"Signal-Stream": "signal", "Trading-Bot (EA)": "ea", "Heatmap / Orderbuch": "info"}
+
+
+def _tidy(self) -> None:
+    """Wie tkinter.Misc.destroy, aber ein schon gelöschter Tcl-Befehl ist kein Fehler. Sonst bleibt das Fenster halb abgebaut stehen."""
+    for name in self._tclCommands or []:
+        try:
+            self.tk.deletecommand(name)
+        except tk.TclError:
+            pass
+    self._tclCommands = None
+
+
+tk.Misc.destroy = _tidy
 
 
 class Dot(tk.Canvas):
@@ -121,6 +135,8 @@ class Panel(Views):
         self.bell.pack(side="right", padx=(8, 8))
         self.trade_btn = self._button(top, "", self.toggle_trading, LINE)
         self.trade_btn.pack(side="right", padx=8)
+        self.progress = Progress(top, self.root)
+        self.progress.pack(side="left", fill="x", expand=True, padx=(18, 10))
 
         tiles = tk.Frame(r, bg=BG)
         tiles.pack(fill="x", padx=12, pady=6)
@@ -958,7 +974,7 @@ class Panel(Views):
         if nr:
             row = tk.Frame(w, bg=color)
             row.pack(anchor="w", padx=12, pady=(0, 10))
-            for title, cmd in (*([("Screenshot / In MT5", lambda: self.show_trade("gemeinsam", entry) if entry else self.show_picture(bild))] if bild else []), ("Ansehen", lambda: self.view(nr)), ("In YouTube öffnen", lambda: self.open_youtube(nr)),
+            for title, cmd in (*([("Screenshot / In MT5", lambda: self.show_trade("gemeinsam", entry) if entry else self.show_picture(bild, nr))] if bild else []), ("Ansehen", lambda: self.view(nr)), ("In YouTube öffnen", lambda: self.open_youtube(nr)),
                                ("Schließen", lambda: None)):
                 b = self._button(row, title, lambda c=cmd: (c(), w.destroy()), HEAD)
                 b.config(font=(FONT, 9, "bold"), padx=10, pady=3)
@@ -1031,6 +1047,7 @@ class Panel(Views):
         text, color, active = self.bot_state(d)
         self.state.config(text=text)
         self.dot.set(color, active)
+        self.progress.set(d.get("runde") if active else None)
         for b, on, color in ((self.start_btn, not active, GREEN), (self.stop_btn, active, RED)):
             b.config(state="normal" if on else "disabled")
             paint(b, color if on else LINE)
@@ -1100,7 +1117,8 @@ class Panel(Views):
             if m["ts"] > self.last_msg:
                 self.last_msg = m["ts"]
                 if not (self.alert.get() and m["text"].startswith("DEMO-Trade")):  # steht schon in der Signal-Meldung
-                    self.popup(m["text"])
+                    names = {x["name"]: x["nr"] for x in all_streams()} if m["text"].startswith(("DEMO-Trade", "Limit-Order")) else {}
+                    self.popup(m["text"], next((n for name, n in names.items() if name in m["text"]), 0))
         self.show_messages()
         self.watch_signal(d, active)
 
@@ -1112,9 +1130,13 @@ class Panel(Views):
                     return
                 if a:
                     self.stop()
-            self.root.destroy()
+            self.root.quit()
         self.root.protocol("WM_DELETE_WINDOW", on_close)
         self.root.mainloop()
+        try:
+            self.root.destroy()
+        except tk.TclError:
+            pass  # Tk stolpert manchmal beim Aufräumen. Das Programm endet trotzdem, sonst bliebe ein totes Fenster stehen
 
 
 if __name__ == "__main__":

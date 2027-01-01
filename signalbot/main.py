@@ -33,13 +33,14 @@ from .browser import INNER, VIDEO, StreamBrowser
 from .chart_reader import ChartSignal, read_charts, sharpness
 from .chart_feed import ChartFeed
 from .common import MESSAGE_FILE, ORDER_DIR, SHARP_FILE
-from .common import (FRESH_FILE, HISTORY_FILE, PAUSE_FILE, PREVIEW_DIR, PREVIEW_FILE, RELOAD_FILE, RESTART_CODE, SIGNALS_LOG, STATUS_FILE, STOP_FILE, TRADES_FILE, WATCH_LOG, append_jsonl,
+from .common import (FRESH_FILE, HISTORY_FILE, PAUSE_FILE, PREVIEW_DIR, PREVIEW_FILE, RELOAD_FILE, RESTART_CODE, ROUNDS_FILE, SIGNALS_LOG, STATUS_FILE, STOP_FILE, TRADES_FILE, WATCH_LOG, append_jsonl,
                      load_config, load_switches, read_json, setup_logging, write_json)
 from .learner import Learner, SLTPBandit
 from .common import PICTURE_DIR, QUALITY_FILE, ROOT, SPREAD_FILE
 from .levels import chain, next_ladder, coin, fmt, in_hours, is_own, own_variants, shares, trade_magic, with_ratio
 from .netz import Meter
 from .pool import POOL_FILE, all_streams, check, load_pool, save_streams
+from .runde import Rounds
 from .waechter import Watcher
 from .voting import TF_MINUTES, Decision, SignalTracker, Vote, Voting, level_variants
 
@@ -118,6 +119,8 @@ class Bot:
         self.silent: dict[str, tuple] = {}    # Name -> (seit wann kein Signal lesbar, wie oft schon neu geladen)
         self.reads: dict[str, int] = {}       # Name -> wie oft seit dem Öffnen gelesen, fürs Durchschalten
         self.visited: dict[str, float] = {}   # Name -> wann er beim Durchschalten zuletzt dran war
+        self.rounds = Rounds(read_json(ROUNDS_FILE, []))  # Durchläufe beim Durchschalten, für die Statuszeile
+        self.reading = ""                     # Stream, der gerade gelesen wird
         self.kept: dict[str, dict] = {}       # Name -> was beim letzten Mal zu lesen war, für die Anzeige beim Durchschalten
         self.tight = False                    # Speicher oder Festplatte voll, gerade geht kein weiteres Fenster auf
         self.sharp_job: dict | None = None    # gerade laufende Aufnahme in 1080p
@@ -378,6 +381,7 @@ class Bot:
                 r, seen = self.streams[name], self.readings.get(name, {})
                 if "charts" in seen:
                     self.kept[name] = {k: seen[k] for k in ("charts", "live") if k in seen}
+                self.rounds.mark(name, self.progress[name]["opened"], now)
                 self._drop(name, keep=True)
                 self.visited[name] = now
                 self.queue.append(r)
@@ -467,6 +471,7 @@ class Bot:
             for name in stuck:
                 self.tries[name] = self.tries.get(name, 0) + 1
                 self.visited[name] = now  # beim Durchschalten hinten anstellen
+                self.rounds.mark(name, self.progress[name]["opened"], now)
                 if self.tries[name] > 1 and len(self.streams) > MIN_STREAMS_OPEN:  # wieder: Platz machen, später probieren
                     r = self.streams[name]
                     self._drop(name)
@@ -1480,6 +1485,7 @@ class Bot:
                 break
             if name not in self.streams:  # gerade beim Neuladen verloren gegangen
                 continue
+            self.reading = name
             try:
                 self._read_stream(name, closed)
             except Exception:
@@ -1520,6 +1526,26 @@ class Bot:
                             "floating": round(sum(p.profit + p.swap for p in ps), 2), "streams": t["streams"], "ts": t["ts"]})
         return out
 
+    def _round(self) -> dict:
+        """Statuszeile: welcher Stream wird gelesen, wie weit ist der Durchlauf, wann geht es weiter."""
+        now, rotating = time.time(), self.switches["durchschalten"]
+        fixed = self._fixed() if rotating else set(self.streams)
+        number = {r["name"]: r["nr"] for r in [*self.streams.values(), *self.queue]}
+        turn = {n for n in number if n not in fixed and self.parked.get(n, 0) <= now}
+        busy = [n for n in self.streams if n in turn]
+        for n in busy:
+            if n not in self.loading and self._finished(n, now):
+                self.rounds.mark(n, self.progress[n]["opened"], now)
+        if self.rounds.update(turn, now):
+            write_json(ROUNDS_FILE, self.rounds.past)
+        rest = [60 * self.switches["pruefen"] + self.visited[r["name"]] for r in self.queue if r["name"] in turn and r["name"] in self.visited]
+        idle = bool(turn) and all(self.rounds.used.get(n) == self.progress[n]["opened"] for n in busy) and not any(
+            self._due(r["name"], now) for r in self.queue if r["name"] in turn)
+        return {"jetzt": [number.get(self.reading, 0), self.reading] if self.reading in self.streams else None, "heute": self.rounds.today(now),
+                "start": self.rounds.start, "n": len(turn), "fertig": {n: ts for n, ts in self.rounds.done.items() if n in turn}, "rest": self.rounds.left(turn, now),
+                "laden": [n for n in self.streams if n in self.loading], "offen": list(self.streams), "fest": sorted(fixed & number.keys()),
+                "nummern": number, "weiter": min(rest) if idle and rest else None, "runden": self.rounds.past[-30:]}
+
     def _write_status(self) -> None:
         self.last_status = time.time()
         disk = shutil.disk_usage(STATUS_FILE.parent).free / 2 ** 30
@@ -1535,7 +1561,7 @@ class Bot:
                                  "info": self.info, "offline": self.offline, "offline_min": self.switches["offline_min"], "spreads": self.spreads, "sparsam": len(self.low),
                                  "abweichung": {s: statistics.median(v) for s in self.cfg["symbols"] if (v := [
                                      statistics.median(d) for (n, x), d in self.basis.items() if x == s and len(d) >= 3])},
-                                 "gestartet": self.started, "konto": mt.account(), "meldungen": self.messages,
+                                 "runde": self._round(), "gestartet": self.started, "konto": mt.account(), "meldungen": self.messages,
                                  "fensterschutz": self.switches["fensterschutz"],
                                  "symbole": self.cfg["watch"]["symbols"], 
                                  "beispiele": {s: e for s in self.cfg["symbols"] if (e := self._example(s))},

@@ -1,5 +1,11 @@
 # Versionen
 
+## V4.7 (01.01.2027)
+- Statuszeile oben: welcher Stream gerade gelesen wird, der wievielte Durchlauf heute, Fortschrittsbalken und geschätzte Restzeit
+- Klick darauf zeigt alle Streams mit Stand und die letzten Durchläufe mit Dauer
+- Knopf „In YouTube öffnen“ auch im Bild zu einem Signal oder Trade
+- Behoben: Das Bedienfenster konnte beim Schließen hängen bleiben
+
 ## V4.6 (01.01.2027)
 - Jede Meldung rechts unten hat ein ✕ zum Wegklicken, die übrigen rücken nach
 
