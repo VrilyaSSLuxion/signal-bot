@@ -126,8 +126,8 @@ class Panel(Views):
         tiles.pack(fill="x", padx=12, pady=6)
         self.tiles, self.tile_titles = {}, {}
         for key, title in (("konto", "Demo-Konto"), ("heute", "Gewinn heute"), ("floating", "Floating"), ("trades", "Offene Trades"),
-                           ("long", "Long / Short"), ("streams", "Livestreams"), ("netz", "Internet"), ("speicher", "Speicher (anklicken)"), ("letzter", "Letzter Trade"),
-                           ("signal", "Letztes Signal (anklicken)")):
+                           ("long", "Long / Short"), ("streams", "Livestreams"), ("netz", "Internet"), ("speicher", "Speicher ▸"), ("letzter", "Letzter Trade"),
+                           ("signal", "Letztes Signal ▸")):
             c = tk.Frame(tiles, bg=CARD, padx=11, pady=3, highlightthickness=2, highlightbackground=EDGE)
             c.pack(side="left", fill="both", expand=True, padx=4)
             self.tile_titles[key] = tk.Label(c, text=title, bg=CARD, fg=DIM, font=(FONT, 9))
