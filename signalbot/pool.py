@@ -74,22 +74,54 @@ def clean_url(text: str) -> str | None:
     return f"https://www.youtube.com/watch?v={video}" if VIDEO_ID.fullmatch(video) else None
 
 
-def check(stream: dict) -> dict:
-    """status: online | offline | fehler. Bei Kanal-Links steht in video die aktuelle Video-ID."""
-    req = urllib.request.Request(stream["url"], headers={
+def load_page(url: str, seconds: float = CHECK_SECONDS) -> str:
+    """Seite von YouTube als Text. Fehler: OSError oder zlib.error."""
+    req = urllib.request.Request(url, headers={
         "User-Agent": "Mozilla/5.0", "Accept-Language": "en", "Accept-Encoding": "gzip",  # gepackt: ein Bruchteil
         "Cookie": "SOCS=CAI",  # Cookie-Hinweis: nur notwendige Cookies
     })
+    with urllib.request.urlopen(req, timeout=min(20, seconds)) as r:
+        end, raw = time.time() + seconds, b""
+        while part := r.read1(65536):
+            raw += part
+            if time.time() > end:
+                raise TimeoutError("Internet zu langsam")
+        if r.headers.get("Content-Encoding") == "gzip":
+            raw = zlib.decompress(raw, 31)
+    return raw.decode("utf-8", "replace")
+
+
+def live_videos(channel: str) -> list[tuple[str, str]]:
+    """[(Video-ID, Titel)] aller Streams, die auf dem Kanal gerade live sind. channel = „@name“ oder Kanal-ID „UC...“."""
+    page = load_page(f"https://www.youtube.com/{channel if channel.startswith('@') else 'channel/' + channel}/streams")
+    found = re.search(r"ytInitialData\s*=\s*(\{.*?\});\s*</script>", page, re.S)
+    out: dict[str, str] = {}
+
+    def text(x) -> str:
+        return x if isinstance(x, str) else x.get("content") or x.get("simpleText") or "".join(r.get("text", "") for r in x.get("runs", [])) if isinstance(x, (str, dict)) else ""
+
+    def walk(x) -> None:
+        if isinstance(x, list):
+            for y in x:
+                walk(y)
+        elif isinstance(x, dict):
+            for kind in ("videoRenderer", "lockupViewModel"):
+                if isinstance(v := x.get(kind), dict):
+                    raw, vid = json.dumps(v), v.get("videoId") or v.get("contentId") or ""
+                    title = text(v.get("title") or v.get("metadata", {}).get("lockupMetadataViewModel", {}).get("title") or "")
+                    if VIDEO_ID.fullmatch(vid) and re.search(r'"style": "LIVE"|BADGE_STYLE_LIVE|BADGE_STYLE_TYPE_LIVE|"text": "LIVE"', raw):
+                        out[vid] = title
+            for y in x.values():
+                walk(y)
+    if found:
+        walk(json.loads(found[1]))
+    return list(out.items())
+
+
+def check(stream: dict, seconds: float = CHECK_SECONDS) -> dict:
+    """status: online | offline | fehler. Bei Kanal-Links steht in video die aktuelle Video-ID."""
     try:
-        with urllib.request.urlopen(req, timeout=20) as r:
-            end, raw = time.time() + CHECK_SECONDS, b""
-            while part := r.read1(65536):
-                raw += part
-                if time.time() > end:
-                    raise TimeoutError("Internet zu langsam")
-            if r.headers.get("Content-Encoding") == "gzip":
-                raw = zlib.decompress(raw, 31)
-            page = raw.decode("utf-8", "replace")
+        page = load_page(stream["url"], seconds)
     except (OSError, zlib.error) as e:
         return {**stream, "status": "fehler", "info": str(e)}
     if "ytInitialPlayerResponse" not in page:
@@ -100,7 +132,8 @@ def check(stream: dict) -> dict:
     vid = re.search(r'<link rel="canonical" href="https://www\.youtube\.com/watch\?v=([\w-]{11})"', page)
     owner = re.search(r'"ownerChannelName":"((?:[^"\\]|\\.)*)"', page)
     title = re.search(r"<title>(.*?)</title>", page, re.S)
-    return {**stream, "status": "online" if live else "offline", "video": vid.group(1) if vid else None,
+    channel = re.search(r'"externalChannelId":"(UC[\w-]{22})"', page) or re.search(r'"channelId":"(UC[\w-]{22})"', page)
+    return {**stream, "status": "online" if live else "offline", "video": vid.group(1) if vid else None, "kanal_id": channel.group(1) if channel else None,
             "kanal": json.loads(f'"{owner.group(1)}"') if owner else stream.get("kanal", ""),
             "info": html.unescape(title.group(1)).removesuffix(" - YouTube").strip() if title else ""}
 

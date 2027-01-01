@@ -36,6 +36,7 @@ DEFAULTS = {
     "stall": 120,                                    # Sekunden ohne Bewegung, dann gilt ein Stream als eingefroren
     "durchschalten": False,                          # wartende Streams reihum kurz öffnen
     "fest": 2,                                       # so viele Streams bleiben beim Durchschalten immer offen, M1 zuerst
+    "offline_min": 15,                               # Streams, die nicht live sind, so oft nachsehen (Minuten)
     "pruefen": 5,                                    # die anderen werden so oft geprüft (Minuten)
     "nachholen": 10,                                 # später entdeckte Signale so viele Minuten lang noch handeln
     "limit": "markt",                                # ist der Kurs schlechter als der Einstieg des Streams: Limit-Order dort
@@ -49,7 +50,7 @@ TP_SPLITS = {"tp1": (1.0,), "drittel": (1 / 3, 1 / 3, 1 / 3), "70": (0.7, 0.15, 
 TP_RULES = ["stream", "fest", "mindestens"]
 LIMITS = {"martingale.faktor": (1.1, 3), "martingale.stufen": (1, 20), "martingale.max_verlust": (0.1, 10), "crv": (0.2, 20), "atr.periode": (2, 200), "atr.sl": (0.1, 20), "atr.tp": (0.1, 50), "prozent.sl": (0.05, 20),
           "prozent.tp": (0.05, 50), "risiko": (0.05, 5), "risiko_usd": (1, 10_000), "spread": (0, 1_000_000), "neustart": (0, 168), "max_offen": (1, 60), "stall": (60, 900), "fest": (0, 20), "pruefen": (1, 120),
-          "nachholen": (1, 120), "limit_min": (5, 1440), "markt_bis": (1, 95), "lot": (0.01, 10), "magic": (1, 9_999_999),
+          "nachholen": (1, 120), "offline_min": (5, 240), "limit_min": (5, 1440), "markt_bis": (1, 95), "lot": (0.01, 10), "magic": (1, 9_999_999),
           "min_streams": (1, 9), "max_trades": (1, 50), "max_spread": (5, 100)}
 TIMEFRAMES = ["M1", "M5", "M15", "M30", "H1", "H4"]
 MODES = ["stream", "bot", "atr", "prozent", "mitte", "eng", "weit"]
@@ -87,7 +88,7 @@ def clean(s: dict) -> dict:
     spreads, z = s.get("spreads") or {}, s.get("zeit") or {}
     out["spreads"] = {k: int(_number(spreads.get(k), "spread", v)) for k, v in d["spreads"].items()}
     out["zeit"] = {"an": z.get("an") is True, **{k: clock(z.get(k)) or d["zeit"][k] for k in ("von", "bis")}}
-    for k in ("neustart", "max_offen", "stall", "nachholen", "limit_min", "fest", "pruefen", "markt_bis"):
+    for k in ("neustart", "max_offen", "stall", "nachholen", "limit_min", "fest", "pruefen", "markt_bis", "offline_min"):
         out[k] = int(_number(s.get(k), k, d[k]))
     out["durchschalten"], way = s.get("durchschalten") is True, s.get("limit")
     out["limit"] = way if way in ("limit", "markt", "nah") else "limit" if way is True else "markt"  # bis V3.1 ein Haken

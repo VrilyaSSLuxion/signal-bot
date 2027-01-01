@@ -6,6 +6,8 @@
 # timeframe: Zeitebene des Charts (M1, M5, M15, ...) oder auto = aus der Kopfzeile lesen
 # bereiche:  (optional) Lage der Charts im Bild als Anteil 0..1: [links, oben, rechts, unten]
 # art:       (optional) level | pfeile | farbschild | diamondschild | bedingung | position | tabelle (Zeile "Current Position") | liste (Trade-Liste eines Bots), wenn nur diese Art gelesen werden soll
+#            text:<Muster> = fester Satz im Bild, z. B. text:BOT SIGNAL.*(LONG|SHORT)
+# zeitweise: true = nur manchmal live, keine Meldung, wenn er fehlt
 # zoom:      (optional) Vergrößerung vor dem Lesen, Standard 2, bei winziger Schrift 2.5 bis 3
 # nr:        feste Nummer des Streams, steht am Ende der Magic Number
 # kategorie: (optional) ea = Trading-Bot von anderen, steht im Bedienfenster in einer eigenen Gruppe
@@ -77,7 +79,7 @@ streams:
   kanal: Miki
 - nr: 8
   name: Tomi Crypto BTC
-  url: https://www.youtube.com/watch?v=l4oBB8u57BA
+  url: https://www.youtube.com/watch?v=mdRAnw8NMvI
   charts: [BTCUSD]
   timeframe: M15
   betreiber: tomicrypto
@@ -221,7 +223,7 @@ streams:
   art: bedingung
 - nr: 25
   name: Target Hit BTC (eigene Trades)
-  url: https://www.youtube.com/watch?v=mqqcAwA7PsM
+  url: https://www.youtube.com/watch?v=qBLRYg7QOSw
   charts: [BTCUSD]
   timeframe: M15
   betreiber: targethit
@@ -310,7 +312,7 @@ streams:
   - [0.74, 0.16, 1, 0.52]
 - nr: 33
   name: René Balke (MetaTrader)
-  url: https://www.youtube.com/watch?v=4cr8WlKBH9A
+  url: https://www.youtube.com/watch?v=LY10tfkX1sI
   charts: [BTCUSD, XAUUSD]
   timeframe: M30
   art: position
@@ -553,4 +555,68 @@ streams:
   betreiber: traderadar
   art: level
   kanal: TradeRadar Live
+  handeln: false
+- nr: 61
+  name: TradeVector Gold+BTC 1m
+  url: https://www.youtube.com/watch?v=moPijOSBFTk
+  charts: [XAUUSD, BTCUSD]
+  timeframe: M1
+  betreiber: tradevector labs
+  art: level
+  bereiche:
+  - [0, 0, 1, 1]
+  - [0, 0, 1, 1]
+  kanal: TradeVector Labs
+  zoom: 2
+  handeln: false
+- nr: 62
+  name: BTC Signal Lab 4h
+  url: https://www.youtube.com/watch?v=Brgg9ZN_lL0
+  charts: [BTCUSD]
+  timeframe: H4
+  betreiber: btc signal lab
+  art: text:BOT\s*SIGNAL.*?\W(LONG|SHORT)\b
+  bereiche:
+  - [0.16, 0.05, 0.47, 0.3]
+  kanal: BTC Signal Lab
+  zoom: 2
+  handeln: false
+- nr: 63
+  name: Kamal Patel Kairi BTC 5m
+  url: https://www.youtube.com/watch?v=WJKOla4NPlo
+  charts: [BTCUSD]
+  timeframe: M5
+  betreiber: kamal patel trades
+  art: text:KAIRI\W*(BUY|SELL)
+  bereiche:
+  - [0.335, 0, 0.667, 1]
+  kanal: Kamal Patel Trades
+  zoom: 3
+  handeln: false
+- nr: 64
+  name: RAW Crypto BTC 15m
+  url: https://www.youtube.com/watch?v=bYmiWBMBEro
+  charts: [BTCUSD]
+  timeframe: M15
+  betreiber: raw crypto
+  art: text:^15M\W*(LONG|SHORT)
+  kanal: RAW Crypto
+  zoom: 3
+  handeln: false
+- nr: 65
+  name: Crypto Claudius BTC
+  url: https://www.youtube.com/@CryptoClaudius/live
+  charts: [BTCUSD]
+  timeframe: auto
+  betreiber: cryptoclaudius
+  kanal: CryptoClaudius
+  zeitweise: true
+  handeln: false
+- nr: 66
+  name: Live Forex Trading BTC 15m
+  url: https://www.youtube.com/watch?v=FknJejOgFc8
+  charts: [BTCUSD]
+  timeframe: M15
+  betreiber: live forex trading
+  kanal: Live Forex Trading
   handeln: false

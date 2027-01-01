@@ -14,7 +14,7 @@ from .levels import clean
 ROOT = Path(__file__).resolve().parent.parent
 STATE_DIR = ROOT / "state"
 STATE_DIR.mkdir(exist_ok=True)
-VERSION = "V4.3"
+VERSION = "V4.4"
 RESTART_CODE = 42            # damit bittet der Bot um einen frischen Neustart
 
 PAUSE_FILE = STATE_DIR / "PAUSED"

@@ -551,15 +551,19 @@ class Views:
         def head(art, title):
             if not any(x["art"] == art for x in out):
                 out.append({"id": None, "sym": "", "art": art, "titel": True, "z": {"nr": (title, BLUE)}})
-        for name, r in sorted(d.get("streams", {}).items(), key=lambda x: (x[1].get("nr") in eas, x[1].get("nr", 0))):
+        away = {n: {"nr": r["nr"], "stand": ("nicht erreichbar" if r["fehler"] else "gerade nicht live") + (f" seit {time.strftime('%d.%m. %H:%M', time.localtime(r['seit']))}" if r.get("seit") else "")
+                    + (", nur manchmal live" if r["zeitweise"] else "")} for n, r in d.get("offline", {}).items() if n not in d.get("streams", {})}
+        for name, r in sorted((away | d.get("streams", {})).items(), key=lambda x: (x[1].get("nr") in eas, x[0].lower())):
             nr = r.get("nr", 0)
             if nr in eas:
                 head("ea", EA_TITLE)
             charts = {k: v for k, v in r.get("charts", {}).items() if k in watched}
-            for sym, c in (charts or {k: {} for k in sorted(self.stream_charts.get(nr, [])) if k in watched} or {"": {}}).items():
+            both = len(self.stream_charts.get(nr, [])) > 1  # ein Stream mit zwei Märkten hat zwei Zeilen: 1a und 1b
+            for i, (sym, c) in enumerate((charts or {k: {} for k in self.stream_charts.get(nr, []) if k in watched} or {"": {}}).items()):
+                letter = "abcdefghijk"[min(self.stream_charts[nr].index(sym), 10)] if both and sym in self.stream_charts[nr] else ""
                 out.append({"id": (nr, sym), "sym": sym, "art": "ea" if nr in eas else "signal",
-                            "z": self._stream_cells(name, nr, sym, c, r["stand"], r.get("live"))})
-        for name, r in sorted(d.get("info", {}).items(), key=lambda x: x[1]["nr"]):
+                            "z": self._stream_cells(name, nr, sym, c, r["stand"], r.get("live")) | {"nr": (f"{nr}{letter}", TEXT, nr + i / 100)}})
+        for name, r in sorted(d.get("info", {}).items(), key=lambda x: x[0].lower()):
             head("info", INFO_TITLE)
             on, sym, none = r["status"] == "online", (self.stream_charts.get(r["nr"]) or [""])[0], ("–", DIM)
             out.append({"id": (r["nr"], sym), "sym": sym, "art": "info", "z": {

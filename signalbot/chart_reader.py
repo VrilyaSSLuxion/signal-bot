@@ -170,6 +170,13 @@ def table_position(boxes) -> str | None:
     return None if len(words) != 1 else "long" if words <= {"LONG", "BUY"} else "short"
 
 
+def text_signal(boxes, pattern: str) -> tuple[str, float, float] | None:
+    """Richtung aus einem festen Satz, (Richtung, x, y). Widersprechen sich zwei Stellen, lieber nichts."""
+    rx = re.compile(pattern)
+    hits = [("long" if m.group(1) in ("BUY", "LONG", "UP") else "short", x, y) for t, conf, x, y in boxes if conf >= 0.6 and (m := rx.search(t))]
+    return hits[0] if len({h[0] for h in hits}) == 1 else None
+
+
 def condition_sign(boxes) -> tuple[float, str] | None:
     """Neuestes Schild "Bullish/Bearish Condition". None, wenn das am weitesten rechts nicht sicher lesbar ist."""
     signs = [(x, conf, re.search(r"(BULL|BEAR)ISH", t)) for t, conf, x, _ in boxes if "CONDITION" in t]
@@ -414,6 +421,11 @@ def interpret(boxes, symbol: str, aliases: list[str], art: str | None = None, su
         return None
 
     entry, sl, tp = (None,) * 3 if art == "schild" else (level(ENTRY_RE), level(SL_RE), level(TP_RE))
+    if entry is None and sl and tp and art != "schild":  # Tafel: links „Entry“, in derselben Zeile rechts die Zahl
+        beside = {v for t, _, x, y in boxes if t.strip(" :") == "ENTRY" for u, _, x2, y2 in boxes
+                  if 0 < x2 - x < 0.2 and abs(y2 - y) < 0.01 and (v := to_float(u) if re.fullmatch(r"[\d.,]+", u) else None)}
+        if len(beside) == 1 and min(sl, tp) < min(beside) < max(sl, tp):
+            entry = beside.pop()
     if entry is not None and tp is not None and abs(tp - entry) / entry > 0.1:
         tp = None  # Lesefehler
     spot = next(((x, y) for t, _, x, y in boxes if ENTRY_RE.search(t)), None)
@@ -524,6 +536,9 @@ def read_charts(img: np.ndarray, charts: list[str], aliases: dict[str, list[str]
         elif art == "bedingung":
             sign = condition_sign(boxes) if shows_symbol(boxes, aliases[symbol]) else None
             sig = ChartSignal(symbol, sign[1], "schild", position=round(sign[0], 2), spot=(sign[0], None)) if sign else None
+        elif art and art.startswith("text:"):  # fester Satz im Bild, z. B. „Bot signal (4H): SHORT“. Das Muster steht in streams.yaml
+            found = text_signal(boxes, art[5:]) if symbol == expected and (prices or shows_symbol(boxes, aliases[symbol])) else None  # der Kurs hat den Markt schon bestätigt
+            sig = ChartSignal(symbol, found[0], "schild", position=round(found[1], 2), spot=found[1:]) if found else None
         elif art == "tabelle":
             side = table_position(boxes) if shows_symbol(boxes, aliases[symbol]) else None
             sig = ChartSignal(symbol, side, "tabelle") if side else None
@@ -533,7 +548,7 @@ def read_charts(img: np.ndarray, charts: list[str], aliases: dict[str, list[str]
             sig = sig if sig and sig.entry and sig.sl else None
         else:
             sig = interpret(boxes, symbol, aliases[symbol], art)
-        tf = read_timeframe(boxes)
+        tf = None if art and art.startswith("text:") else read_timeframe(boxes)  # der Satz hat seine feste Zeitebene, der Chart daneben darf wechseln
         if sig:
             sig.timeframe = tf
             levels = [v for v in (sig.entry, sig.sl, sig.tp) if v]

@@ -1,5 +1,13 @@
 # Versionen
 
+## V4.4 (01.01.2027)
+- Nur echte Livestreams: Der Bot fragt YouTube regelmäßig und direkt vor jedem Signal, ob der Stream wirklich live ist. Aufzeichnungen handelt er nicht
+- Wechselt ein Kanal den Livestream, findet der Bot den neuen Link selbst, wenn er eindeutig ist. Sonst kommt eine Meldung
+- Meldung auch, wenn ein Stream lange nicht lesbar ist
+- „Nur manchmal live“ für Kanäle, die nicht dauernd senden. Wie oft nachgesehen wird, ist einstellbar
+- Stream-Listen nach dem Alphabet, zwei Märkte in einem Stream heißen jetzt 1a und 1b
+- Sechs neue Streams (erst nur auf Papier), neuer Leser für feste Sätze im Bild
+
 ## V4.3 (01.01.2027)
 - Behoben: Falsch gelesene Ziffern (zum Beispiel 45.803 statt 48.803). Der Bot vergleicht jede Zahl mit der Preisskala im Chart, berichtigt sie oder liest noch einmal
 - Dadurch keine doppelten Signale mehr aus demselben Schild

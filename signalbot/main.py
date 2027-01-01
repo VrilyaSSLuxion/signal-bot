@@ -39,12 +39,14 @@ from .learner import Learner, SLTPBandit
 from .common import PICTURE_DIR, QUALITY_FILE, ROOT, SPREAD_FILE
 from .levels import chain, next_ladder, coin, fmt, in_hours, is_own, own_variants, shares, trade_magic, with_ratio
 from .netz import Meter
-from .pool import POOL_FILE, all_streams, check_all
+from .pool import POOL_FILE, all_streams, check, load_pool, save_streams
+from .waechter import Watcher
 from .voting import TF_MINUTES, Decision, SignalTracker, Vote, Voting, level_variants
 
 log = setup_logging()
 SHADOW_ARM = "1.5x1.5"
 SHADOW_MAX_AGE = 24 * 3600
+BLIND_SECONDS = 3 * 3600    # so lange ohne erkennbaren Chart, dann gibt es eine Meldung
 REOPEN_SECONDS = 120       # eingefrorene Streams frühestens in diesem Abstand neu laden, sonst nach der Einstellung "stall"
 SILENT_SECONDS = 600       # so lange kein lesbares Signal: neu laden, danach jedes Mal doppelt so lange warten
 FIX_SECONDS = 90           # Abstand zwischen zwei Versuchen, ein unscharfes Bild wieder scharf zu bekommen
@@ -140,6 +142,11 @@ class Bot:
         self.good = 0                         # so viele Streams liefen vor der letzten Erhöhung scharf
         self.tries: dict[str, int] = {}       # Name -> wie oft die Seite hintereinander hing
         self.last_raise = self.last_wait_note = 0.0
+        self.watcher = Watcher()
+        self.offline: dict[str, dict] = {}    # Streams, die gerade nicht live sind, für die Anzeige
+        self.told: dict[str, float] = {}      # schon gemeldete Probleme, höchstens einmal am Tag
+        self.old_since: dict[str, float] = {} # seit wann ein Stream alt aussieht, bleibt beim Durchschalten erhalten
+        self.blind: dict[str, tuple] = {}     # Streams ohne lesbaren Chart: (seit, wie oft angesehen)
         self.checking: dict | None = None     # laufende Online-Prüfung, leer bis sie fertig ist
         self.last_watch: tuple | None = None
         self.last_new: dict[tuple, float] = {}  # (Stream, Symbol, Zeitebene) -> wann das letzte neue Signal kam
@@ -555,16 +562,55 @@ class Bot:
                 threading.Thread(target=self._check_pool, args=(self.checking,), daemon=True).start()
         elif self.checking:
             done, self.checking = self.checking, None
-            self.next_check = time.time() + (self.cfg["watch"]["recheck_minutes"] * 60 if "ok" in done else 60)
+            self.next_check = time.time() + 60  # der Wächter fragt dann nur die, die dran sind
             if "ok" not in done:
                 log.warning("Online-Prüfung fehlgeschlagen: %s", done["fehler"])
                 return
-            self._apply_pool(done["ok"])
+            for text in done["meldungen"]:
+                self._notify(text)
+            if done["neu"]:
+                self._new_links(done["neu"])
+            if done["gefragt"] or done["neu"]:
+                self.offline = self.watcher.offline(done["ok"])
+                self._apply_pool(done["ok"])
 
     @staticmethod
-    def _check_pool(box: dict) -> None:
+    def _new_links(new: dict[int, str]) -> None:
+        """Ein Kanal hat auf einen neuen Livestream gewechselt: Link in der Liste ändern, alles andere bleibt."""
+        streams = all_streams()
+        for s in streams:
+            if s["nr"] in new:
+                log.info("Neuer Link für Stream %d: %s", s["nr"], new[s["nr"]])
+                s["url"] = f"https://www.youtube.com/watch?v={new[s['nr']]}"
+        save_streams(streams)
+
+    def _tell(self, key: str, text: str) -> None:
+        """Ein Problem melden, dasselbe höchstens einmal am Tag."""
+        if time.time() - self.told.get(key, 0) > 86400:
+            self.told[key] = time.time()
+            self._notify("ACHTUNG: " + text)
+
+    def _confirmed_live(self, name: str) -> bool:
+        """Direkt vor einem Signal: Sagt YouTube jetzt, dass genau dieses Video live ist? Eine Aufzeichnung wird nie gehandelt.
+
+        Antwortet YouTube nicht, muss die Uhr oder der Kurs im Bild gerade gestimmt haben."""
+        r, now = self.streams[name], time.time()
+        if now - r.get("geprueft", 0) < 120:
+            return True
+        answer = check(r, 8)
+        if answer["status"] == "online" and answer.get("video") == r.get("video"):
+            r["geprueft"] = now
+            return True
+        if answer["status"] == "fehler":
+            st = self.live.get(name, {})
+            return st.get("art") in ("Uhr", "Kurs") and now - st.get("ts", 0) < 300
+        self.next_check = 0.0
+        self.watcher.last.pop(str(r["nr"]), None)  # gleich richtig prüfen und einen neuen Link suchen
+        return False
+
+    def _check_pool(self, box: dict) -> None:
         try:
-            box["ok"] = check_all()
+            box |= self.watcher.run(load_pool(), self.cfg["watch"]["recheck_minutes"], self.switches["offline_min"])
         except Exception as e:
             box["fehler"] = str(e)
 
@@ -716,6 +762,7 @@ class Bot:
             text = f"Kurs im Bild {100 * max(offs.values(), key=abs):+.1f} % daneben" if bad and offs else "Kurs passt nicht"
         if not bad:
             st["schlecht"] = 0
+            self.old_since.pop(name, None)
             if lags or same:
                 st |= {"art": "Uhr" if lags else "Kurs", "ts": now}
             return True
@@ -838,6 +885,8 @@ class Bot:
             st = self.live[name]
             self.readings[name] = {"nr": s["nr"], "stand": "nicht live: " + st["text"] if st["art"] == "alt" else "Uhr oder Kurs wird geprüft",
                                    "ts": now, "live": st["art"]}
+            if st["art"] == "alt" and now - self.old_since.setdefault(name, now) > 600:
+                self._tell(f"alt{name}", f"Stream {s['nr']} ({name}) zeigt vielleicht eine Aufzeichnung: {st['text']}. Er wird nicht gehandelt, bitte ansehen")
             if st["art"] == "alt" and now - st["geladen"] > 900:  # vielleicht hängt nur unser Fenster hinterher
                 st["geladen"] = now
                 self._open(s)
@@ -862,6 +911,10 @@ class Bot:
                 continue
             self.seen[(name, sym, tf)] = now
             if self.tracker.update(f"{name}|{tf}", sym, sig, now):
+                if not self._confirmed_live(name):
+                    self._notify(f"ACHTUNG: Signal von Stream {s['nr']} ({name}) nicht benutzt: YouTube bestätigt nicht, dass er gerade live ist")
+                    self._forget(name)
+                    break
                 self.last_new[(name, sym, tf)] = shown[sym]["neu"] = now
                 late, up = self.tracker.late, self._offset(name, sym)
                 bild = self._picture(name, sym, tf, sig, frame, now)
@@ -883,8 +936,19 @@ class Bot:
                 self._probe_quality(name, frame, prices, found)
         empty = any(i["grund"] in ("keine offene Position", "gerade nicht in der Liste") for i in info.values())
         self._watch_silence(name, good or empty, now)
+        self._watch_blind(s, good or empty or any(i.get("tf") or i.get("kurs") for i in info.values()), now)
         self.readings[name] = {"nr": s["nr"], "stand": "gelesen" if good else "kein Signal erkennbar (evtl. Werbung)",
                                "ts": now, "charts": shown, "live": self.live[name]["art"]}
+
+    def _watch_blind(self, s: dict, chart: bool, now: float) -> None:
+        """Stundenlang kein Chart zu erkennen, obwohl der Stream live ist: vielleicht zeigt er jetzt etwas anderes."""
+        if chart:
+            self.blind.pop(s["name"], None)
+            return
+        since, looks = self.blind.get(s["name"], (now, 0))
+        self.blind[s["name"]] = (since, looks + 1)
+        if now - since > BLIND_SECONDS and looks >= 10:
+            self._tell(f"blind{s['name']}", f"Stream {s['nr']} ({s['name']}) lässt sich seit {(now - since) / 3600:.0f} Stunden nicht lesen. Bitte ansehen, ob dort noch der Chart läuft")
 
     def _watch_silence(self, name: str, good: bool, now: float) -> None:
         """Lange kein lesbares Signal: vielleicht hängt Werbung oder ein Hinweis fest, dann hilft neu laden."""
@@ -1463,7 +1527,7 @@ class Bot:
         self.net.measure(len(ready) if len(ready) > 3 and all(self.sharp[n] >= SHARP or n in self.soft or n in self.low for n in ready) else 0)
         write_json(STATUS_FILE, {"ts": time.time(), "pids": [os.getpid(), *self.browser.pids()], "scharf": self.sharp_state, "handelszeit": in_hours(self.switches), "limits": len(self.trades["limit"]),
                                  "internet": self.net.report() | {"offen": len(self.streams), "grenze": self._places(), "warten": len(self.queue)},
-                                 "info": self.info, "spreads": self.spreads, "sparsam": len(self.low),
+                                 "info": self.info, "offline": self.offline, "offline_min": self.switches["offline_min"], "spreads": self.spreads, "sparsam": len(self.low),
                                  "abweichung": {s: statistics.median(v) for s in self.cfg["symbols"] if (v := [
                                      statistics.median(d) for (n, x), d in self.basis.items() if x == s and len(d) >= 3])},
                                  "gestartet": self.started, "konto": mt.account(), "meldungen": self.messages,

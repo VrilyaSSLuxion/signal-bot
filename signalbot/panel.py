@@ -31,7 +31,7 @@ READ_FILE = STATE_DIR / "meldungen_gelesen.json"  # bis wann der Nutzer die Meld
 LAYOUT_FILE = STATE_DIR / "fenster.json"  # welche Bereiche zugeklappt sind
 SETTINGS_HEIGHT = 262
 TITLE = f"Signal-Bot {VERSION}"
-WHOLE = {"atr.periode", "magic", "max_trades", "max_spread", "martingale.stufen", "neustart", "max_offen", "stall", "nachholen", "limit_min", "fest", "pruefen", "markt_bis"}
+WHOLE = {"atr.periode", "magic", "max_trades", "max_spread", "martingale.stufen", "neustart", "max_offen", "stall", "nachholen", "limit_min", "fest", "pruefen", "markt_bis", "offline_min"}
 
 
 MODES = {"Genau vom Stream, sonst Bot": "stream", "Bot lernt selbst (ATR)": "bot", "Meine ATR-Werte": "atr", "Meine Prozent-Werte": "prozent",
@@ -334,10 +334,13 @@ class Panel(Views):
         self.f_on = tk.BooleanVar(value=True)
         tk.Checkbutton(form, text="benutzen", variable=self.f_on, bg=CARD, fg=TEXT, selectcolor=LINE, font=(FONT, 9),
                        activebackground=CARD, activeforeground=TEXT).grid(row=2, column=6, sticky="w")
+        self.f_some = tk.BooleanVar()
+        tk.Checkbutton(form, text="nur manchmal live (dann keine Meldung, wenn er fehlt)", variable=self.f_some, bg=CARD, fg=TEXT, selectcolor=LINE, font=(FONT, 9),
+                       activebackground=CARD, activeforeground=TEXT).grid(row=3, column=5, columnspan=3, sticky="w")
         self.f_kind = ttk.Combobox(form, values=list(KINDS), state="readonly", width=19, font=(FONT, 9))
         self.f_kind.grid(row=2, column=7, sticky="w")
         buttons = tk.Frame(form, bg=CARD)
-        buttons.grid(row=3, column=0, columnspan=8, sticky="w", pady=(4, 0))
+        buttons.grid(row=3, column=0, columnspan=5, sticky="w", pady=(4, 0))
         for title, cmd, color in (("Speichern", self.save_stream, GREEN), ("+ Neuer Stream", self.new_stream, BLUE),
                                   ("Löschen", self.delete_stream, RED), ("Neu laden", self.reload_one, LINE),
                                   ("Alle neu laden", self.reload_all, LINE)):
@@ -357,7 +360,7 @@ class Panel(Views):
         self.pool_tree.delete(*self.pool_tree.get_children())
         streams = all_streams()
         order = {"ea": 1, "info": 2}
-        for x in sorted(streams, key=lambda x: order.get(x.get("kategorie"), 0)):
+        for x in sorted(streams, key=lambda x: (order.get(x.get("kategorie"), 0), x["name"].lower())):
             if (kind := x.get("kategorie")) in order and not self.pool_tree.exists("kopf" + kind):
                 self.pool_tree.insert("", "end", iid="kopf" + kind, tags=("kopf",), values=("", "", EA_TITLE if kind == "ea" else INFO_TITLE, "", "", ""))
             on = x.get("aktiv", True)
@@ -376,6 +379,7 @@ class Panel(Views):
         self.f_m2.set(charts[1] if len(charts) > 1 else "–")
         self.f_tf.set(x.get("timeframe", "auto"))
         self.f_on.set(x.get("aktiv", True))
+        self.f_some.set(bool(x.get("zeitweise")))
         self.f_kind.set(next((k for k, v in KINDS.items() if v == x.get("kategorie")), "Signal-Stream"))
 
     def pick_stream(self) -> None:
@@ -414,7 +418,7 @@ class Panel(Views):
         if len(set(charts)) != len(charts):
             return self.note("Bitte zwei verschiedene Märkte wählen oder den zweiten auf – stellen.", RED)
         new = {"name": self.f_name.get().strip(), "url": url, "charts": charts, "timeframe": self.f_tf.get(),
-               "aktiv": self.f_on.get(), "kategorie": KINDS[self.f_kind.get()]}
+               "aktiv": self.f_on.get(), **({"zeitweise": True} if self.f_some.get() else {}), "kategorie": KINDS[self.f_kind.get()]}
         self.note("Prüfe den Link ...", AMBER)
 
         def work():  # Netzabfrage nicht in der Anzeige, sonst friert sie ein
@@ -447,7 +451,7 @@ class Panel(Views):
         save_streams([x for x in streams if x["nr"] != nr] + [entry])
         self.edit_nr = nr
         self.fill_pool(nr)
-        state = {"online": "Der Stream ist live.", "offline": "Er ist gerade NICHT live, der Bot prüft alle 10 Minuten."}
+        state = {"online": "Der Stream ist live.", "offline": "Er ist gerade NICHT live, der Bot sieht regelmäßig nach."}
         self.note(f"Gespeichert als Nr. {nr}. " + state.get(info["status"], f"Online-Prüfung ging nicht: {info['info']}"[:120]),
                   GREEN if info["status"] == "online" else AMBER)
 
@@ -759,10 +763,11 @@ class Panel(Views):
         box = line(two, "   Jeden Stream")
         entry(box, "pruefen", s["pruefen"], "alle", "Minuten prüfen,")
         entry(box, "fest", s["fest"], "", "bleiben immer offen (M1 zuerst)")
+        entry(line(two, "Nicht live"), "offline_min", s["offline_min"], "alle", "Minuten nachsehen, ob der Stream wieder da ist")
         entry(line(two, "Signal gilt noch"), "nachholen", s["nachholen"], "", "Minuten, wenn der Stream keinen Einstieg nennt")
         entry(line(two, "   Limit-Order"), "limit_min", s["limit_min"], "bleibt", "Minuten liegen")
         tk.Label(two, bg=CARD, fg=DIM, font=(FONT, 9), justify="left", anchor="w", wraplength=460, text=(
-            "Ob Limit oder Markt, stellst du im Reiter „Einstellungen“ bei „Kurs schon weiter“ ein.")).grid(row=8, column=0, columnspan=2, sticky="w")
+            "Ob Limit oder Markt, stellst du im Reiter „Einstellungen“ bei „Kurs schon weiter“ ein.")).grid(row=9, column=0, columnspan=2, sticky="w")
         self.net_note = tk.Label(three, bg=CARD, fg=TEXT, font=(FONT, 10), justify="left", anchor="nw", wraplength=440)
         self.net_note.grid(row=1, column=0, columnspan=2, sticky="nw")
 
@@ -851,7 +856,7 @@ class Panel(Views):
             "ea_handeln": self.ea_trade.get(), "melden": self.alert.get(), "stumm": self.mute.get(), "groesse": SIZES[self.size.get()],
             "risiko": values["risiko"], "risiko_usd": values["risiko_usd"],
             "spreads": {x: int(values[f"spread.{x}"]) for x in SYMBOLS}, "zeit": {"an": self.hours_on.get(), **hours},
-            **{k: int(values[k]) for k in ("neustart", "max_offen", "stall", "nachholen", "limit_min", "fest", "pruefen", "markt_bis")},
+            **{k: int(values[k]) for k in ("neustart", "max_offen", "stall", "nachholen", "limit_min", "fest", "pruefen", "markt_bis", "offline_min")},
             "durchschalten": self.rotate.get(), "spread_auto": self.auto_spread.get(),
             "tp_teile": TP_PARTS[self.parts.get()], "ausgleich": self.adjust.get(), "limit": LATE[self.limit.get()],
             "magic": int(values["magic"]), "magic_stream": self.magic_stream.get(),

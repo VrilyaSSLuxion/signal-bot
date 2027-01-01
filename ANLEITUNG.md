@@ -1,4 +1,4 @@
-# Signal-Bot V4.3: Bedienung
+# Signal-Bot V4.4: Bedienung
 
 Der Bot öffnet mehrere YouTube-Signal-Streams, liest die Signale aus den Charts, stimmt sie ab und
 verfolgt sie auf Papier. Orders gibt er nur, wenn du es einschaltest, und nur auf einem Demo-Konto.
@@ -49,6 +49,15 @@ Keine Anlageberatung. Die alte Fassung mit Konzept liegt in `alt/`.
   weil sie keine Kauf- oder Verkaufssignale zeigen. „YouTube“ öffnet sie im normalen Browser.
 - **Spalte „Live“:** ✔ Uhr = die Uhr im Bild stimmt. ✔ Kurs = der Kurs im Bild passt zum echten. ? = nichts davon lesbar.
   ✖ alt = Uhr oder Kurs passen nicht, wahrscheinlich eine Aufzeichnung. Der Stream zählt dann nicht mit. Andere Zeitzonen sind erlaubt.
+- **Reihenfolge und Nummern:** Die Listen sind nach dem Alphabet geordnet. Jeder Stream behält seine feste Nummer, weil sie in der
+  Magic Number der Trades steckt. Zeigt ein Stream zwei Märkte, hat er zwei Zeilen: 1a und 1b.
+- **Nur echte Livestreams:** Der Bot fragt YouTube alle 10 Minuten, ob ein Stream wirklich live ist, und noch einmal direkt vor jedem neuen Signal.
+  Aufzeichnungen handelt er nicht.
+- **Neuer Link:** Hat ein Kanal den Livestream gewechselt, sucht der Bot den neuen selbst und trägt ihn ein, aber nur, wenn genau einer
+  eindeutig passt (gleicher Markt, gleiche Zeitebene, ähnlicher Titel). Sonst kommt nach etwa 20 Minuten eine Meldung mit der Bitte nachzusehen.
+- **Nur manchmal live:** Haken setzen bei Kanälen, die nicht dauernd senden. Dann gibt es keine Meldung, wenn sie fehlen. Wie oft der Bot
+  nachsieht, steht unter „Zeiten und Internet“ bei „Nicht live“ (sonst 15 Minuten).
+- **Meldung bei Problemen:** auch, wenn ein Stream 3 Stunden lang nicht lesbar ist oder vielleicht eine Aufzeichnung zeigt.
 - **Streams:** Stream anklicken, Link, Name, Markt oder Zeitebene ändern, **Speichern**. Oder **+ Neuer Stream**.
   Zeigt ein Stream zwei Charts nebeneinander, den rechten als 2. Markt eintragen. Der Bot übernimmt es von selbst.
 - **Neu laden / Alle neu laden:** öffnet die Seiten neu.

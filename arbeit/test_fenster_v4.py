@@ -13,7 +13,7 @@ def pic(w, name, title):
 x.open_messages(); wait(.5); body = x.box.get('1.0', 'end'); assert body.count('neu  ') == 2 and 'Heute' in body and body.index('SHORT') < body.index('DEMO'); assert x.bell['text'] and written[-1][0] == 'meldungen_gelesen.json'
 pic(x.messages_win, 'meldungen', 'Meld4'); x.choose_messages('warnung'); assert 'DEMO' not in x.box.get('1.0', 'end') and 'Internet' in x.box.get('1.0', 'end'); x.show_messages(); assert x.bell['text'] == 'Meldungen'; x.open_messages(); assert not x.messages_win.winfo_exists()
 # Signal mit Bild, das noch nicht in MT5 ist
-e = next(e for e in reversed(x.trades['verlauf']) if e['art'] == 'gemeinsam' and not e['demo'] and e.get('bild') and (Path('state/bilder') / e['bild']).exists())
+e = next(e for e in reversed(x.trades['verlauf']) if e['art'] == 'gemeinsam' and not e['demo'] and e['status'] != 'wartet' and e.get('bild') and (Path('state/bilder') / e['bild']).exists())
 x.click_trade('gemeinsam', e['id'], 'mt5'); wait(1); w = x.signal; assert w.fit and w.img is not None and len(w.fields) == 6; print(w.info['text']); way = {q.way: q for q in w.buttons}
 w.sharp.invoke(); assert written[-1][0] == 'scharf.json' and written[-1][1]['bild'] == e['bild'] and 'geholt' in w.sharp['text']; w.asked = 0.0; x.show_sharp({}, w); pic(x.signal_win, 'signal', 'Sig4'); p0 = w.percent; w.step(1); assert w.percent > p0 and not w.fit; w.step(1); w.step(1); wait(.2); pic(x.signal_win, 'signal_gross', 'Sig4b'); w.step(-1); w.fit_in(); assert abs(w.percent - p0) < 1
 w.fields['sl'].delete(0, 'end'); w.fields['sl'].insert(0, 'abc'); n = len(written); way['markt'].invoke(); assert len(written) == n and 'prüfen' in w.info['text']

@@ -14,7 +14,7 @@ def wait(s):
     e=time.time()+s
     while time.time()<e: r.update(); time.sleep(.02)
 tab=lambda t:x.tabs.select(next(i for i in x.tabs.tabs() if x.tabs.tab(i,'text')==t))
-tab('Streams'); x.fill_pool(3); wait(2); snap('reiter_streams')
+tab('Streams bearbeiten'); x.fill_pool(3); wait(2); snap('reiter_streams')
 x.new_stream(); x.f_url.insert(0,'https://evil.com/x'); x.save_stream(); print('1',x.f_note['text'])
 x.f_url.delete(0,'end'); x.f_url.insert(0,'https://youtu.be/bJAutNu3o7s?si=abc'); x.save_stream(); wait(6); print('2',x.f_note['text']); print(pool.all_streams()[-1])
 x.new_stream(); x.f_url.insert(0,'https://www.youtube.com/watch?v=bJAutNu3o7s'); x.save_stream(); wait(5); print('3',x.f_note['text'])
