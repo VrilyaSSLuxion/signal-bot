@@ -206,7 +206,7 @@ class Bot:
     def _notify(self, text: str) -> None:
         log.info("HINWEIS: %s", text)
         kind = ("warnung" if text.startswith(("ACHTUNG", "Nur ")) or "nicht ausgeführt" in text or "nicht möglich" in text else
-                "trade" if text.startswith(("DEMO", "Trade", "Limit", "TP")) else "signal" if text.startswith("SIGNAL") else "technik")
+                "trade" if text.startswith(("DEMO", "Trade", "Limit", "Stop-Order", "TP")) else "signal" if text.startswith("SIGNAL") else "technik")
         self._log_message(kind, text)
         self.messages = (self.messages + [{"ts": time.time(), "text": text}])[-30:]
 
@@ -1061,7 +1061,7 @@ class Bot:
         if not way and late > 60 * self.switches["nachholen"] and (not d.entry or self.switches["limit"] != "limit"):
             way = f"Signal zu alt (bis {late / 60:.0f} min)"
         goals = self._targets(d, arm, sl, tp, price, q[1] - q[0])
-        if late and way in ("", "limit") and (hit := mt.touched(d.symbol, late, d.direction, sl, goals[-1])):
+        if late and way in ("", "limit") and (hit := self._over(d, sum(q) / 2, sl, goals[-1], late)):
             way = f"{hit} war schon erreicht"
         append_jsonl(SIGNALS_LOG, {"abstimmung": vars(d), "ts": now, "mt5_ts": mt.server_time(d.symbol),
                                    "preis": price, "variante": arm, "sl": sl, "tp": tp})
@@ -1088,6 +1088,21 @@ class Bot:
             if way and entry["status"] == "läuft":  # Limit nicht gesetzt: auf Papier gäbe es keinen ehrlichen Einstieg
                 entry |= {"status": "ausgelassen", "ende": now}
         return entry
+
+    @staticmethod
+    def _over(d: Decision, mid: float, sl: float, tp: float, late: float) -> str:
+        """Ist ein später entdecktes Signal schon vorbei? "SL", "TP" oder leer.
+
+        late ist nur die längste mögliche Zeit: Beim Durchschalten kann das Signal auch erst eben gekommen sein. Der Kurs der
+        letzten Minuten war dann vor dem Signal und zählt nicht, da gilt nur der Kurs von jetzt."""
+        sign = 1 if d.direction == "long" else -1
+        if sign * (mid - sl) <= 0:
+            return "SL"
+        if sign * (mid - tp) >= 0:
+            return "TP"
+        if late <= 600 or not d.entry:  # ohne Einstieg vom Stream sind SL und TP vom Kurs von jetzt aus gerechnet
+            return ""
+        return mt.touched(d.symbol, late, d.direction, sl, tp)
 
     def _wants_limit(self, d: Decision, mid: float) -> bool:
         """Ist der Kurs schon weiter als der Einstieg des Streams: dort eine Limit-Order, oder gleich zum Marktpreis?"""
@@ -1216,18 +1231,20 @@ class Bot:
         return ""
 
     def _place_limit(self, d: Decision, price: float, arm: str, sl: float, goals: list[float], entry: dict, magic: int, ladder: int, step: int,
-                     lot: float | None, risk: float) -> str:
+                     lot: float | None, risk: float, way: str = "limit") -> str:
+        """Wartende Order am Einstieg: Limit, wenn der Kurs schon weiter ist, Stop, wenn er erst noch dorthin laufen muss."""
+        name = "Stop-Order" if way == "stop" else "Limit-Order"
         comment = "SignalBot " + "+".join(f"S{n}" for n in entry["nr"])
         res = self._place(d, sl, goals, lot, risk, abs(price - sl), lambda tp, v, share: mt.place_limit(
-            d.symbol, d.direction, price, sl, tp, share, magic, comment, v, self.switches["limit_min"]))
+            d.symbol, d.direction, price, sl, tp, share, magic, comment, v, self.switches["limit_min"], **({"stop": True} if way == "stop" else {})))
         if "error" in res:
             entry["hinweis"] = res["error"]
-            self._notify(f"Limit-Order {d.direction} {coin(d.symbol)} nicht möglich: {res['error']}")
+            self._notify(f"{name} {d.direction} {coin(d.symbol)} nicht möglich: {res['error']}")
             return res["error"]
-        self._notify(f"Limit-Order {d.direction} {coin(d.symbol)} bei {fmt(price)}, {res['volume']} Lot, Streams: {', '.join(d.streams)}")
-        entry |= {"status": "wartet", "order": res["order"], "lot": res["volume"], "stufe": step, "leiter": ladder, "magic": magic}
+        self._notify(f"{name} {d.direction} {coin(d.symbol)} bei {fmt(price)}, {res['volume']} Lot, Streams: {', '.join(d.streams)}")
+        entry |= {"status": "wartet", "weg": way, "order": res["order"], "lot": res["volume"], "stufe": step, "leiter": ladder, "magic": magic}
         entry.pop("hinweis", None)
-        self.trades["limit"].append({**res, "symbol": d.symbol, "direction": d.direction, "arm": arm, "magic": magic, "stufe": step, "leiter": ladder,
+        self.trades["limit"].append({**res, "weg": way, "symbol": d.symbol, "direction": d.direction, "arm": arm, "magic": magic, "stufe": step, "leiter": ladder,
                                      "streams": d.streams, "sl": sl, "tp": goals[0], "ts": time.time()})
         return ""
 
@@ -1251,7 +1268,7 @@ class Bot:
             if error:
                 self._notify(f"ACHTUNG: Signal Nr. {o.get('id', '?')} nicht übertragen: {error}")
             else:
-                self._log_message("trade", f"Signal Nr. {o['id']} von dir übertragen, {'als Limit-Order' if o.get('weg') == 'limit' else 'zum Marktpreis'}")
+                self._log_message("trade", f"Signal Nr. {o['id']} von dir übertragen, { {'limit': 'als Limit-Order', 'stop': 'als Stop-Order'}.get(o.get('weg'), 'zum Marktpreis')}")
             write_json(TRADES_FILE, self.trades)
 
     def _manual_order(self, o: dict) -> str:
@@ -1269,12 +1286,17 @@ class Bot:
             return "der Markt ist gerade zu"
         if len(self.trades["open"]) + len(self.trades["limit"]) >= self.switches["max_trades"]:
             return "die Höchstzahl offener Trades ist erreicht"
-        sign, limit, sl = (1 if e["richtung"] == "long" else -1), o.get("weg") == "limit", float(o["sl"])
+        sign, way, sl = (1 if e["richtung"] == "long" else -1), o.get("weg"), float(o["sl"])
+        if way not in ("markt", "limit", "stop"):
+            return "unbekannte Order-Art"
+        waits = way != "markt"
         now = q[1] if sign > 0 else q[0]
-        price, goals = float(o["entry"]) if limit else now, [float(t) for t in o["tps"]][:3]
-        if limit and sign * (now - price) <= 0:
-            return "der Kurs ist schon besser als der Einstieg, bitte zum Marktpreis"
-        if limit and abs(now - price) / now > 0.05:
+        price, goals = float(o["entry"]) if waits else now, [float(t) for t in o["tps"]][:3]
+        if way == "limit" and sign * (now - price) <= 0:
+            return "der Kurs ist schon besser als der Einstieg, bitte zum Marktpreis oder als Stop-Order"
+        if way == "stop" and sign * (now - price) >= 0:
+            return "der Kurs ist schon über den Einstieg hinaus, bitte als Limit-Order oder zum Marktpreis"
+        if waits and abs(now - price) / now > 0.05:
             return "der Einstieg liegt über 5 % vom Kurs weg"
         if not sign * (price - sl) > 0:
             return "der Stop-Loss liegt auf der falschen Seite vom Kurs"
@@ -1292,7 +1314,7 @@ class Bot:
         before = {k: e.get(k) for k in ("sl", "tp", "tps", "entry")}
         e |= {"sl": sl, "tp": goals[0], "hand": True}
         e["tps"] = goals
-        place = self._place_limit if limit else self._place_market
+        place = (lambda *a: self._place_limit(*a, way)) if waits else self._place_market
         error = place(d, price, e["variante"], sl, goals, e, trade_magic(self.switches, e["nr"][0] if e["nr"] else 0), ladder, step,
                       float(o["lot"]) if o.get("lot") else lot, risk)
         if error:
@@ -1300,7 +1322,7 @@ class Bot:
             if before["tps"] is None:
                 e.pop("tps", None)
             e.pop("hand", None)
-        elif limit:
+        elif waits:
             e["entry"] = price
         return error
     def _cancel_limit(self, t: dict, why: str) -> None:
@@ -1327,9 +1349,9 @@ class Bot:
                     t |= {"teile": done, "risk_money": sum(p["risk_money"] for p in done)}
                 self.trades["open"].append(t)
                 entry |= {"status": "läuft", "demo": True, "position": t["position"], "entry": price, "lot": volume}
-                self._notify(f"Limit-Order ausgeführt: {t['direction']} {coin(t['symbol'])}, {volume} Lot bei {fmt(price)}")
+                self._notify(f"{'Stop' if t.get('weg') == 'stop' else 'Limit'}-Order ausgeführt: {t['direction']} {coin(t['symbol'])}, {volume} Lot bei {fmt(price)}")
             elif names == {"weg"}:
-                entry |= {"status": "ausgelassen", "ende": time.time(), "hinweis": "Limit gelöscht: " + t.get("grund", "Zeit abgelaufen")}
+                entry |= {"status": "ausgelassen", "ende": time.time(), "hinweis": ("Stop" if t.get("weg") == "stop" else "Limit") + "-Order gelöscht: " + t.get("grund", "Zeit abgelaufen")}
             elif time.time() - t["ts"] < 3 * 86400:  # nach Tagen immer noch unklar: vergessen
                 waiting.append(t)
                 q, sign = mt.bid_ask(t["symbol"]), 1 if t["direction"] == "long" else -1

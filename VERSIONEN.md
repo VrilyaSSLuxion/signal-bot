@@ -1,5 +1,14 @@
 # Versionen
 
+## V4.2 (01.01.2027)
+- Spaltenbreite in allen Tabellen mit der Maus ziehen, Doppelklick auf den Strich passt sie an. Die Breiten bleiben gespeichert
+- Gekürzter Text erscheint ganz, wenn die Maus darauf bleibt
+- Signal-Fenster mit Tabs: ein neues Signal ersetzt das alte nicht mehr
+- Risk-Reward groß im Signal-Fenster, unter jedem Ziel und in der Meldung, dazu Risiko und Gewinn in USD
+- Stop-Order (Buy-Stop, Sell-Stop) im Signal-Fenster und im MT5-Dashboard
+- Ergebnis: echte Trades mit USD und R, sonst der Grund in Klammern. Echte Trades sind golden hervorgehoben
+- Behoben: Beim Durchschalten wurden gute Signale mit „SL war schon erreicht“ verworfen, weil der Kurs vor dem Signal mitzählte
+
 ## V4.1 (01.01.2027)
 - Kachel „Speicher“: wie voll der Arbeitsspeicher ist. Anklicken zeigt, welches Programm wie viel braucht
 

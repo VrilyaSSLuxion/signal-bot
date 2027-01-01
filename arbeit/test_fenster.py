@@ -123,6 +123,7 @@ total = sum(q["z"]["gesamt"][2] for q in x.periods.rows)
 assert abs(total - sum(c["pnl"] for c in x.trades["closed"])) < .01, total
 print("Summe", round(total, 2))
 # Meldung und Mini-Ansicht
+[q.destroy() for q in x.popups]; x.popups.clear()  # falls gerade ein echtes Signal kam
 extra["signale"] = [{"ts": time.time() + 1, "nr": 1, "stream": "Relax&Trade BTC+ETH 1m", "symbol": "BTCUSD", "richtung": "long",
                      "entry": 49300., "sl": 49200., "tp": 49450., "ergebnis": "TEST, kein echtes Signal"}]
 wait(2)

@@ -150,28 +150,34 @@ def touched(symbol: str, seconds: float, direction: str, sl: float, tp: float) -
 
 
 def place_limit(symbol: str, direction: str, price: float, sl: float, tp: float, risk_frac: float, magic: int,
-                comment: str, lot: float | None, minutes: int) -> dict:
-    """Limit-Order mit Ablaufzeit. {"order": Nummer, "volume": v, "price": p, "risk_money": x} oder {"error": ...}."""
+                comment: str, lot: float | None, minutes: int, stop: bool = False) -> dict:
+    """Limit- oder Stop-Order mit Ablaufzeit. {"order": Nummer, "volume": v, "price": p, "risk_money": x} oder {"error": ...}."""
     ensure_demo()
     info, tick = mt5.symbol_info(symbol), mt5.symbol_info_tick(symbol)
     if info is None or tick is None:
         return {"error": f"Symbol {symbol} nicht verfügbar"}
     price, s = round(price, info.digits), size(symbol, abs(price - sl), risk_frac, lot)
+    long_, name = direction == "long", "Stop-Order" if stop else "Limit-Order"
+    kind = ((mt5.ORDER_TYPE_BUY_STOP if long_ else mt5.ORDER_TYPE_SELL_STOP) if stop else
+            (mt5.ORDER_TYPE_BUY_LIMIT if long_ else mt5.ORDER_TYPE_SELL_LIMIT))
+    near = info.trade_stops_level * info.point  # so weit muss die Order beim Broker mindestens vom Kurs weg sein
+    if abs(price - (tick.ask if long_ else tick.bid)) < near:
+        return {"error": f"{name}: zu nah am Kurs, der Broker verlangt {near:g} Abstand"}
     if s["volume"] <= 0:
         return {"error": f"Risiko zu klein für {s['min_lot']} Lot (wären {s['verlust_min_lot']:.2f})"}
     res = mt5.order_send({
         "action": mt5.TRADE_ACTION_PENDING, "symbol": symbol, "volume": s["volume"],
-        "type": mt5.ORDER_TYPE_BUY_LIMIT if direction == "long" else mt5.ORDER_TYPE_SELL_LIMIT,
+        "type": kind,
         "price": price, "sl": round(sl, info.digits), "tp": round(tp, info.digits), "magic": magic, "comment": comment[:31],
         "type_time": mt5.ORDER_TIME_SPECIFIED, "expiration": int(tick.time + minutes * 60),
         "type_filling": mt5.ORDER_FILLING_RETURN})
     if res is None or res.retcode != mt5.TRADE_RETCODE_DONE:
-        return {"error": f"Limit-Order: {getattr(res, 'retcode', None)} {getattr(res, 'comment', mt5.last_error())}"}
+        return {"error": f"{name}: {getattr(res, 'retcode', None)} {getattr(res, 'comment', mt5.last_error())}"}
     return {"order": res.order, "volume": s["volume"], "price": price, "risk_money": s["verlust"]}
 
 
 def order_state(ticket: int) -> tuple[str, int, float]:
-    """(wartet | offen | weg | unklar, Positionsnummer, Einstiegskurs) einer Limit-Order."""
+    """(wartet | offen | weg | unklar, Positionsnummer, Einstiegskurs) einer wartenden Order."""
     if mt5.orders_get(ticket=ticket):
         return "wartet", 0, 0.0
     done = mt5.history_orders_get(ticket=ticket)

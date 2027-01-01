@@ -1,11 +1,11 @@
 ﻿//+------------------------------------------------------------------+
 //| SignalBot_Dashboard: zeigt die Signale des Python-Bots im Chart. |
-//| Die Knöpfe „Markt“ und „Limit“ handeln nicht selbst: Sie geben   |
+//| Die Knöpfe „Markt“, „Limit“, „Stop“ handeln nicht selbst: Sie geben   |
 //| den Auftrag an den Bot weiter, und der setzt ihn nur auf einem   |
 //| Demo-Konto um. Dateien liegen in Common\Files\signalbot\         |
 //+------------------------------------------------------------------+
 #property copyright "Signal-Bot"
-#property version   "1.00"
+#property version   "1.10"
 #property indicator_chart_window
 #property indicator_plots 0
 
@@ -87,7 +87,7 @@ void Draw(const string text, const bool runs)
    ObjectsDeleteAll(0, PRE);
    string lines[], note = "";
    int count = StringSplit(text, '\n', lines), shown = 0, row = Px(22);
-   int buttons = Px(56), total = Px(12) + 2 * buttons + Px(8);
+   int total = Px(12) + Px(148) + Px(8);
    for(int c = 0; c < COLS; c++)
       total += Px(g_width[c]);
    int y = InpY;
@@ -169,8 +169,13 @@ void Row(const int k, const int y, const string &p[], const bool runs)
      }
    string tip = "Nr. " + p[1] + " " + v[3] + " " + v[4] + "\nSetzt der Bot auf dem Demo-Konto um";
    color  front = runs ? clrWhite : C'109,96,120';
-   Button("markt_" + p[1], x, y + Px(1), Px(54), Px(19), "Markt", runs ? C'23,128,79' : C'29,21,38', front, "Zum Marktpreis. " + tip);
-   Button("limit_" + p[1], x + Px(58), y + Px(1), Px(54), Px(19), "Limit", runs ? C'132,50,155' : C'29,21,38', front, "Limit-Order am Einstieg. " + tip);
+   // Ist der Kurs schon über den Einstieg hinaus, passt nur ein Limit, ist er noch davor, nur ein Stop
+   double bid = SymbolInfoDouble(p[5], SYMBOL_BID), entry = StringToDouble(p[7]);
+   bool   before = buy ? bid < entry : bid > entry;
+   bool   limit = runs && (bid <= 0 || !before), stop = runs && (bid <= 0 || before);
+   Button("markt_" + p[1], x, y + Px(1), Px(50), Px(19), "Markt", runs ? C'23,128,79' : C'29,21,38', front, "Zum Marktpreis. " + tip);
+   Button("limit_" + p[1], x + Px(53), y + Px(1), Px(46), Px(19), "Limit", limit ? C'132,50,155' : C'29,21,38', limit ? clrWhite : C'109,96,120', "Limit-Order am Einstieg, wenn der Kurs schon weiter ist. " + tip);
+   Button("stop_" + p[1], x + Px(102), y + Px(1), Px(46), Px(19), "Stop", stop ? C'154,91,18' : C'29,21,38', stop ? clrWhite : C'109,96,120', "Stop-Order am Einstieg, wenn der Kurs noch nicht dort war. " + tip);
   }
 
 string Clock(const string unix)
@@ -203,14 +208,14 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
    string name = StringSubstr(sparam, StringLen(PRE)), p[];
    if(name == "klein")
       g_small = !g_small;
-   else if(StringSplit(name, '_', p) == 2 && (p[0] == "markt" || p[0] == "limit") && StringToInteger(p[1]) > 0)
+   else if(StringSplit(name, '_', p) == 2 && (p[0] == "markt" || p[0] == "limit" || p[0] == "stop") && StringToInteger(p[1]) > 0)
      {
       if(!BotRuns())
          Busy("Der Bot läuft nicht. Bitte zuerst im Bedienfenster starten.");
       else if(g_busy != "")
          return;            // der letzte Klick wird noch bearbeitet, Doppelklick zählt nur einmal
       else if(Send(p[1], p[0]))
-         Busy("Signal Nr. " + p[1] + " wird übertragen (" + (p[0] == "markt" ? "Marktpreis" : "Limit-Order") + ") ...");
+         Busy("Signal Nr. " + p[1] + " wird übertragen (" + (p[0] == "markt" ? "Marktpreis" : p[0] == "stop" ? "Stop-Order" : "Limit-Order") + ") ...");
       else
          Busy("Auftrag konnte nicht gespeichert werden, Fehler " + IntegerToString(GetLastError()));
      }

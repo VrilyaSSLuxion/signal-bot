@@ -25,12 +25,12 @@ print('Leitern ok')
 b = M.Bot(M.load_config()); b.trades = {k: [] for k in ('open', 'closed', 'shadow', 'verlauf', 'limit', 'vergleich')}
 b.feed = N(decision=lambda *a: None, vote=lambda *a: None, orders=lambda: []); b.streams = {'A': {'nr': 18, 'name': 'A'}}; b.learner.sltp.update = lambda *a: None
 b.switches = L.clean({'risiko_usd': 100, 'sl_tp': 'stream', 'min_streams': 1, 'mehrfach': True, 'max_trades': 6, 'martingale': {'an': True, 'faktor': 2, 'stufen': 3, 'max_verlust': 10, 'ab': 1}, 'limit': True})
-q = [99.9, 100.1]; sent, lim, closed = [], [], set(); m = M.mt
+q = [99.9, 100.1]; sent, lim, stops, closed = [], [], [], set(); m = M.mt
 m.bid_ask = lambda s: tuple(q); m.atr = lambda *a: 1.; m.server_time = lambda s: 0; m.positions = lambda: []; m.account = lambda: {'equity': 50000}; m.spread_points = lambda s: 5; m.touched = lambda *a: ''; m.closed_markets = lambda s: closed
 m.size = lambda s, dist, risk, lot: {'volume': round(lot or risk * 50000 / dist / 10, 2), 'verlust': 100, 'equity': 50000}
 m.split = lambda s, v, sh: [round(v * x, 2) for x in sh]; m.cancel_order = lambda t: None
 def market(sym, d, sl, tp, risk, magic, dev, com, lot): sent.append((d, sl, tp, lot, risk)); return {'position': 100 + len(sent), 'risk_money': 100., 'volume': lot or 1., 'price': q[1]}
-def limit(sym, d, price, sl, tp, risk, magic, com, lot, minutes): lim.append((d, price, sl, tp, lot)); return {'order': 500 + len(lim), 'risk_money': 100., 'volume': lot or 1., 'price': price}
+def limit(sym, d, price, sl, tp, risk, magic, com, lot, minutes, stop=False): lim.append((d, price, sl, tp, lot)); stops.append(stop); return {'order': 500 + len(lim), 'risk_money': 100., 'volume': lot or 1., 'price': price}
 m.place_market, m.place_limit = market, limit
 def sig(sl=99., tps=(102.,), entry=None, d='long'): b._on_signal(Vote('A', 'A', 'M5', 'BTCUSD', d, time.time(), entry, sl, tps[0], list(tps), 'b.jpg')); return b.trades['verlauf'][-1]
 b.cfg['trading']['enabled'] = True; risk1 = None
@@ -55,6 +55,17 @@ click(e, lot=.4, sl=98.5); assert e['demo'] and e['hand'] and e['sl'] == 98.5 an
 n = len(sent); assert 'schon in MT5' in click(e) and len(sent) == n
 e = sig(); assert 'besser' in click(e, weg='limit', entry=100.5) and not lim
 click(e, weg='limit', entry=99.5); assert lim[-1][:2] == ('long', 99.5) and e['status'] == 'wartet' and e['entry'] == 99.5 and len(b.trades['limit']) == 1
+assert not stops[-1] and b.trades['limit'][-1]['weg'] == 'limit'
+# Stop-Order: Long-Einstieg über dem Kurs, Short-Einstieg darunter. Auf der falschen Seite geht sie nicht
+n = len(lim); e = sig(); assert 'hinaus' in click(e, weg='stop', entry=99.5) and len(lim) == n and 'unbekannte' in click(e, weg='quatsch') and len(lim) == n
+msg = click(e, weg='stop', entry=100.5); assert stops[-1] and lim[-1][:2] == ('long', 100.5) and e['status'] == 'wartet' and e['weg'] == 'stop' and 'als Stop-Order' in msg and 'Stop-Order long' in msg, msg
+e = sig(sl=101., tps=(97.,), d='short'); assert 'hinaus' in click(e, weg='stop', entry=100.4); click(e, weg='stop', entry=99.); assert stops[-1] and lim[-1][:3] == ('short', 99., 101.)
+state = {}; m.order_state = lambda k: state.get(k, ('wartet', 0, 0.)); t = b.trades['limit'][-1]; state[t['order']] = ('offen', 900, 99.); b._check_limits(); assert e['demo'] and e['status'] == 'läuft' and e['entry'] == 99. and any('Stop-Order ausgeführt' in x.get('text', '') for _, x in logs)
+t = b.trades['limit'][-1]; state[t['order']] = ('weg', 0, 0.); b._check_limits(); assert 'Stop-Order gelöscht: Zeit abgelaufen' in [x.get('hinweis') for x in b.trades['verlauf']]; print('Stop-Orders ok')
+# Später entdeckt: der Kurs vor dem Signal zählt beim Durchschalten nicht, der von jetzt schon
+D = lambda entry=100., d='long': M.Decision('BTCUSD', d, 'M5', ['A'], 1.0, entry); hit = []; m.touched = lambda *a: hit.append(a) or 'SL'
+assert b._over(D(), 100., 99., 102., 300) == '' and b._over(D(), 98.9, 99., 102., 300) == 'SL' and b._over(D(), 102., 99., 102., 300) == 'TP' and b._over(D(d='short'), 101., 101., 98., 300) == 'SL' and not hit
+assert b._over(D(None), 100., 99., 102., 3000) == '' and not hit and b._over(D(), 100., 99., 102., 1200) == 'SL' and len(hit) == 1; m.touched = lambda *a: ''; print('Spät entdeckt ok')
 e = sig(); e['status'] = 'SL'; k = len(b.trades['verlauf']); click(e); assert len(b.trades['verlauf']) == k + 1 and b.trades['verlauf'][-1]['demo'] and e['status'] == 'SL' and not e['demo']
 b.switches['max_trades'] = 1; assert 'Höchstzahl' in click(sig()); print('Übertragen ok')
 # --- Klick im Dashboard von MT5: geht denselben Weg

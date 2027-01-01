@@ -11,7 +11,8 @@ def run(img,s):
 # Fensternummer -> Stream-Nummer, von Hand aus den Titeln
 M={0:4,2:5,3:15,4:27,5:1,7:3,8:8,9:28,10:12,15:7,16:6,17:17,18:26,1:2}
 same=0;tot=0
-for i,nr in M.items():
+TEIL=[int(x) for x in sys.argv[1:3]] or [0,1]  # z. B. „0 4“ = erster von vier Teilen, gleichzeitig startbar
+for i,nr in list(M.items())[TEIL[0]::TEIL[1]]:
     s=next(x for x in P if x['nr']==nr); img=cv2.imread(f'arbeit/diag/schaerfe/{i}.png')
     a=run(img,s); out=[]
     for w in (854,640):

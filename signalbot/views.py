@@ -13,8 +13,8 @@ from . import auswertung as stats, speicher
 from .common import SHARP_FILE, MESSAGE_FILE, ORDER_DIR, PICTURE_DIR, PREVIEW_DIR, RELOAD_FILE, STATUS_FILE, load_switches, read_json, write_json
 from .levels import DEFAULTS, coin, fmt as price, next_ladder
 from .pool import all_streams, save_streams
-from .bild import Zoom, button
-from .stil import AMBER, BG, BLUE, CARD, DIM, EDGE, FONT, GOLD, GREEN, HEAD, LINE, RED, TEXT, paint
+from .bild import Page, Tabs, Zoom, button, place
+from .stil import AMBER, BG, BLUE, CARD, DIM, EDGE, FONT, GOLD, GREEN, HEAD, LINE, PAPER_BAD, PAPER_GOOD, RED, TEXT, paint
 from .table import Table
 
 KINDS = {"": "Alle", "signal": "Signale", "trade": "Trades", "warnung": "Warnungen", "technik": "Technik"}
@@ -32,13 +32,19 @@ STREAM_COLUMNS = (("nr", "Nr.", 45, 0), ("ok", "", 30, 0), ("name", "Stream", 22
 MARKET_COLUMNS = (("markt", "Markt", 130, 0), ("balken", "Long / Short", 260, 4), ("up", "Long", 55, 0), ("down", "Short", 55, 0),
                   ("offen", "Offen", 55, 0), ("lot", "Lot offen", 75, 0), ("floating", "Floating", 95, 1), ("heute", "Heute", 95, 1),
                   ("n", "Trades heute", 95, 0), ("gesamt", "Insgesamt", 95, 1), ("letzter", "Letzter Trade", 170, 1))
-HISTORY = (("id", "Nr.", 45, 0), ("auf", "Auf", 95, 0), ("signal", "Signal", 75, 0), ("markt", "Markt", 82, 0), ("entry", "Einstieg", 85, 1),
-           ("sl", "Stop-Loss", 85, 1), ("tp", "Take-Profit", 85, 1), ("crv", "Chance-Risiko", 100, 0), ("stream", "Stream", 170, 3),
-           ("art", "Art", 165, 1), ("status", "Ergebnis", 165, 2), ("zu", "Zu", 95, 0), ("bild", "Screenshot", 88, 0), ("sehen", "Ansehen", 80, 0), ("mt5", "In MT5", 95, 0))
+HISTORY = (("id", "Nr.", 45, 0), ("auf", "Auf", 92, 0), ("signal", "Signal", 75, 0), ("markt", "Markt", 82, 0), ("entry", "Einstieg", 85, 1),
+           ("sl", "Stop-Loss", 85, 1), ("tp", "Take-Profit", 85, 1), ("crv", "Risk-Reward", 92, 0), ("stream", "Stream", 140, 2),
+           ("art", "Art", 130, 1), ("status", "Ergebnis", 205, 5), ("zu", "Zu", 95, 0), ("bild", "Screenshot", 82, 0), ("sehen", "Ansehen", 70, 0), ("mt5", "In MT5", 86, 0))
 
 
 def is_today(ts: float | None) -> bool:
     return bool(ts) and time.strftime("%Y%m%d", time.localtime(ts)) == time.strftime("%Y%m%d")
+
+
+def ratio(entry: float, sl: float, tp: float) -> str:
+    """Risk-Reward als Text, zum Beispiel „1 : 1,5“."""
+    risk = abs(entry - sl)
+    return f"1 : {abs(tp - entry) / risk:.1f}".replace(".", ",") if risk else "–"
 
 
 def money(v: float | None) -> tuple:
@@ -98,45 +104,59 @@ class Views:
 
     # ---------- Screenshot vom Signal und Übertragen in MT5 ----------
     def show_picture(self, file: str) -> None:
-        self._signal_window("Screenshot vom Signal", file)
+        self._signal_window("Signale", file, file, "Screenshot", TEXT)
 
-    def _signal_window(self, title: str, file: str) -> None:
+    def _signal_window(self, title: str, file: str, key, label: str, color: str) -> bool:
+        """Neuer Tab im Signal-Fenster. False, wenn es den Tab schon gibt, dann wird nur dorthin gewechselt."""
         import cv2
         import numpy as np
-        if self.signal is not None and self.signal.winfo_exists():
-            self.signal.destroy()
-        self.signal = w = Zoom(self.root, title)
+        win = self.signal_win
+        if win is None or not win.winfo_exists():
+            self.signal_win = win = Tabs(self.root, title)
+            place(win, 1330, 960, 30)
+        win.deiconify()
+        win.lift()
+        win.focus_force()
+        if page := win.find(key):
+            win.show(page)
+            return False
+        w = win.add(key, label, color)
         w.entry = None
         try:
             img = cv2.imdecode(np.frombuffer((PICTURE_DIR / file).read_bytes(), np.uint8), cv2.IMREAD_COLOR) if file else None
         except OSError:
             img = None
-        w.open_at(1330, 930, 30)
         if img is None:
             w.say("Zu diesem Signal gibt es kein Bild." if not file else "Der Screenshot ist nicht mehr da. Bilder werden nach 30 Tagen gelöscht.")
         else:
-            w.after(60, lambda: w.winfo_exists() and w.set_image(img))
-        w.lift()
-        w.focus_force()
+            w.after(60, lambda: w.set_image(img))
+        return True
+
+    @property
+    def signal(self) -> Page | None:
+        """Der Tab, der gerade vorn ist."""
+        win = self.signal_win
+        return win.active if win is not None and win.winfo_exists() else None
 
     def show_trade(self, kind: str, trade_id: int) -> None:
         """Screenshot und darunter die Werte des Signals, mit Knöpfen zum Übertragen in MT5."""
         if not (e := self.trade_entry(kind, trade_id)):
             return
         long_ = e["richtung"] == "long"
-        self._signal_window(f"Signal Nr. {trade_id}", e.get("bild", ""))
+        if not self._signal_window("Signale", e.get("bild", ""), (kind, trade_id), f"{'▲' if long_ else '▼'} {coin(e['symbol'])}  Nr. {trade_id}", GREEN if long_ else RED):
+            return
         w, foot = self.signal, tk.Frame(self.signal.foot, bg=CARD, padx=12, pady=8, highlightthickness=2, highlightbackground=EDGE)
         foot.pack(fill="x")
         w.head.config(text=f"{'▲ Long' if long_ else '▼ Short'} {coin(e['symbol'])}   Stream {' + '.join(f"{n} {s}" for n, s in zip(e.get('nr') or [], e['streams'])) or ' + '.join(e['streams'])}   {time.strftime('%d.%m. %H:%M', time.localtime(e['ts']))}",
                       fg=GREEN if long_ else RED)
-        w.kind, w.sent, w.fields = kind, 0.0, {}
+        w.kind, w.sent, w.fields, w.under, w.money = kind, 0.0, {}, {}, None
         w.file, w.nr = e.get("bild", ""), (e.get("nr") or [0])[0]
         w.sharp_file = w.file.removesuffix(".jpg") + "_scharf.jpg"
         w.sharp = button(w.tools, "", self.sharp_picture)
         if w.file and w.nr:
             w.sharp.pack(side="left")
         w.is_sharp, w.asked = False, 0.0
-        self.show_sharp({})
+        self.show_sharp({}, w)
         row, goals = tk.Frame(foot, bg=CARD), (e.get("tps") or [e["tp"]]) + [None, None]
         row.pack(fill="x")
 
@@ -150,17 +170,24 @@ class Views:
             w.fields[key] = f = tk.Entry(box, width=11, bg=LINE, fg=color, insertbackground=TEXT, relief="flat", font=(FONT, 12, "bold"))
             f.insert(0, value)
             f.pack(ipady=3)
+            f.bind("<KeyRelease>", lambda _: self._reward(w))
+            w.under[key] = u = tk.Label(box, bg=CARD, fg=color, font=(FONT, 10, "bold"), anchor="w")
+            u.pack(anchor="w")
         w.buttons = []
-        for title, way, color in (("Als Limit-Order", "limit", EDGE), ("Zum Marktpreis", "markt", "#17804f")):
+        for title, way, color in (("Stop-Order", "stop", "#9a5b12"), ("Limit-Order", "limit", EDGE), ("Zum Marktpreis", "markt", "#17804f")):
             b = button(row, title, lambda x=way: self.send_order(x), color)
+            b.way = way
             b.pack(side="right", padx=4, ipady=5)
             w.buttons.append(b)
         w.info = tk.Label(foot, bg=CARD, fg=DIM, font=(FONT, 10), anchor="w", justify="left", wraplength=1250)
-        w.info.pack(fill="x", pady=(6, 0))
+        w.reward = tk.Label(foot, bg=CARD, fg=GOLD, font=(FONT, 13, "bold"), anchor="w", justify="left")
+        w.reward.pack(fill="x", pady=(4, 0))
+        w.info.pack(fill="x", pady=(2, 0))
         w.entry = trade_id
         self.watch_signal(read_json(STATUS_FILE, {}), None)
 
-    def _load_picture(self, file: str) -> bool:
+    @staticmethod
+    def _load_picture(w: Page, file: str) -> bool:
         import cv2
         import numpy as np
         try:
@@ -168,7 +195,7 @@ class Views:
         except (OSError, cv2.error):
             return False
         if img is not None:
-            self.signal.set_image(img)
+            w.set_image(img)
         return img is not None
 
     def sharp_picture(self) -> None:
@@ -176,20 +203,20 @@ class Views:
         w = self.signal
         if (PICTURE_DIR / w.sharp_file).exists():
             w.is_sharp = not w.is_sharp
-            self._load_picture(w.sharp_file if w.is_sharp else w.file)
+            self._load_picture(w, w.sharp_file if w.is_sharp else w.file)
         elif str(self.stop_btn["state"]) != "normal":
             w.sharp.config(text="Bot läuft nicht")
             return
         else:
             w.asked = time.time()
             write_json(SHARP_FILE, {"ts": w.asked, "nr": w.nr, "bild": w.file})
-        self.show_sharp({})
+        self.show_sharp({}, w)
 
-    def show_sharp(self, d: dict) -> None:
-        w, s = self.signal, d.get("scharf") or {}
+    def show_sharp(self, d: dict, w: Page) -> None:
+        s = d.get("scharf") or {}
         if w.asked and (PICTURE_DIR / w.sharp_file).exists():
             w.asked = 0.0
-            w.is_sharp = self._load_picture(w.sharp_file)
+            w.is_sharp = self._load_picture(w, w.sharp_file)
         if w.asked:
             failed = (s.get("bild") == w.file and s.get("ende") and d.get("ts", 0) > w.asked + 5) or time.time() - w.asked > 180
             w.sharp.config(text="Ging nicht, noch einmal" if failed else f"1080p wird geholt ... {time.time() - w.asked:.0f} s", state="normal" if failed else "disabled")
@@ -198,10 +225,11 @@ class Views:
         else:
             w.sharp.config(text="In 1080p neu aufnehmen", state="normal")
 
-    def _values(self) -> dict | None:
+    @staticmethod
+    def _values(w: Page) -> dict | None:
         """Was in den Feldern steht, None bei einer ungültigen Zahl."""
         out = {}
-        for key, f in self.signal.fields.items():
+        for key, f in w.fields.items():
             raw = f.get().replace(" ", "").replace(",", ".")
             try:
                 out[key] = float(raw) if raw else None
@@ -211,9 +239,31 @@ class Views:
                 return None
         return out if out["entry"] and out["sl"] and (out["tp1"] or out["tp2"] or out["tp3"]) else None
 
+    def _reward(self, w: Page) -> None:
+        """Risk-Reward groß, dazu unter jedem Feld, was es einbringt oder kostet. w.money = (Lot, USD je Lot und Punkt, Kurs)."""
+        v = self._values(w)
+        for u in w.under.values():
+            u.config(text="")
+        sign = 1 if (self.trade_entry(w.kind, w.entry).get("richtung") == "long") else -1
+        if not v or sign * (v["entry"] - v["sl"]) <= 0:
+            w.reward.config(text="Risk-Reward: bitte die Zahlen prüfen" if v is None else "Der Stop-Loss liegt auf der falschen Seite vom Einstieg", fg=RED)
+            return
+        goals, lot = [k for k in ("tp1", "tp2", "tp3") if v[k]], v["lot"] or (w.money[0] if w.money else 0)
+        worth = w.money[1] * lot if w.money else 0
+        if worth:
+            w.under["sl"].config(text=f"−{worth * abs(v['entry'] - v['sl']):.0f} USD")
+        for k in goals:
+            good = sign * (v[k] - v["entry"]) > 0
+            w.under[k].config(text=f"RR {ratio(v['entry'], v['sl'], v[k])}" if good else "falsche Seite")
+        parts = [f"TP{k[2]}  {ratio(v['entry'], v['sl'], v[k])}" for k in goals]
+        gain = worth * sum(max(0.0, sign * (v[k] - v["entry"])) for k in goals) / len(goals)
+        money = f"      Risiko etwa {worth * abs(v['entry'] - v['sl']):.0f} USD, Gewinn etwa {gain:.0f} USD{', wenn alle Ziele erreicht werden' if len(goals) > 1 else ''}" if worth else ""
+        w.reward.config(text="Risk-Reward:  " + "     ".join(parts) + money, fg=GOLD)
+
     def send_order(self, way: str) -> None:
         """Nur dieser Klick löst die Order aus. Ausführen und prüfen macht der Bot, und nur auf dem Demo-Konto."""
-        w, v = self.signal, self._values()
+        w = self.signal
+        v = self._values(w)
         if v is None:
             w.info.config(text="Bitte die Zahlen prüfen: Einstieg, Stop-Loss und mindestens ein Take-Profit müssen drinstehen.", fg=RED)
             return
@@ -229,11 +279,16 @@ class Views:
         w.info.config(text="Wird übertragen ...", fg=AMBER)
 
     def watch_signal(self, d: dict, active: bool | None) -> None:
+        """Alle offenen Tabs auffrischen, auch in den hinteren kann eine Antwort vom Bot kommen."""
+        if self.signal is not None:
+            for w in list(self.signal_win.pages):
+                self._watch_page(w, d)
+
+    def _watch_page(self, w: Page, d: dict) -> None:
         """Unter den Feldern: Kurs von jetzt, Lot und Verlust. Nach dem Klick das Ergebnis."""
-        w = self.signal
-        if w is None or not w.winfo_exists() or not w.entry or not (e := self.trade_entry(w.kind, w.entry)):
+        if not w.entry or not (e := self.trade_entry(w.kind, w.entry)):
             return
-        self.show_sharp(d)
+        self.show_sharp(d, w)
         if w.sent:
             answer = next((m for m in reversed(self.messages) if m["ts"] >= w.sent and m["art"] in ("trade", "warnung") and f"Signal Nr. {w.entry} " in m["text"]), None)
             if answer:
@@ -254,7 +309,7 @@ class Views:
             return
         if time.time() - getattr(w, "hold", 0) < 12:
             return  # die Fehlermeldung erst lesen lassen
-        b, v = d.get("beispiele", {}).get(e["symbol"]), self._values()
+        b, v = d.get("beispiele", {}).get(e["symbol"]), self._values(w)
         if not b or not v:
             w.info.config(text="Gerade kein Kurs, der Bot läuft nicht oder der Markt ist zu." if not b else "Bitte die Zahlen prüfen.", fg=AMBER)
             return
@@ -268,11 +323,19 @@ class Views:
                 factor = max(1.0, s["martingale"]["max_verlust"] / share)
             lot *= factor
         ladder_text = f" (Martingale Leiter {ladder}, Stufe {step + 1})" if step and not v["lot"] else ""
+        w.money = (lot, per_lot, b["kurs"])
+        self._reward(w)
         goal = v["tp1"] or v["tp2"] or v["tp3"]
         long_ = e["richtung"] == "long"
         over = ((b["kurs"] >= goal) or (b["kurs"] <= v["sl"])) if long_ else ((b["kurs"] <= goal) or (b["kurs"] >= v["sl"]))
-        w.info.config(fg=AMBER if over else DIM, text=f"Kurs jetzt {price(b['kurs'])}.  Etwa {lot:.2f} Lot{ladder_text}, Verlust beim Stop-Loss etwa {lot * per_lot * risk:.0f} USD, Chance-Risiko 1 : {abs(goal - v['entry']) / risk if risk else 0:.1f}."
-                      + ("  Achtung: Stop-Loss oder Ziel ist beim jetzigen Kurs schon erreicht." if over else "  Nur Demo-Konto."))
+        better = (b["kurs"] < v["entry"]) if long_ else (b["kurs"] > v["entry"])  # Kurs ist günstiger als der Einstieg: dort wartet eine Stop-Order
+        for button_ in w.buttons:
+            button_.config(state="normal" if button_.way == "markt" or (button_.way == "stop") == better else "disabled")
+        name = f"{'Buy' if long_ else 'Sell'}-{'Stop' if better else 'Limit'}"
+        side = 1 if long_ else -1
+        now = f"RR {ratio(b['kurs'], v['sl'], goal)} bis TP1" if not over else "nicht mehr sinnvoll, Stop-Loss oder Ziel ist schon erreicht"
+        w.info.config(fg=AMBER if over else DIM, text=f"Kurs jetzt {price(b['kurs'])}, etwa {lot:.2f} Lot{ladder_text}.  Zum Marktpreis: {now}.  "
+                      f"{name}: wartet bei {price(v['entry'])}, bis der Kurs {'zurückkommt' if (b['kurs'] - v['entry']) * side > 0 else 'dorthin läuft'}, höchstens {s['limit_min']} Minuten.  Nur Demo-Konto.")
 
     # ---------- Speicher ----------
     def open_memory(self) -> None:
@@ -290,7 +353,7 @@ class Views:
             "Ist „Insgesamt“ voll, können Programme abstürzen.")).pack(fill="x", padx=14, pady=(2, 8))
         box = tk.Frame(w, bg=CARD, highlightthickness=1, highlightbackground=EDGE)
         box.pack(fill="both", expand=True, padx=14, pady=(0, 14))
-        self.memory_table = Table(box, [("name", "Programm", 250, True), ("anzahl", "Prozesse", 80, False), ("ram", "Im Arbeitsspeicher", 145, False), ("belegt", "Insgesamt belegt", 135, False)], bold=("name",))
+        self.memory_table = Table(box, name="speicher", columns=[("name", "Programm", 250, True), ("anzahl", "Prozesse", 80, False), ("ram", "Im Arbeitsspeicher", 145, False), ("belegt", "Insgesamt belegt", 135, False)], bold=("name",))
         self.memory_table.pack(fill="both", expand=True)
         w.bind("<Escape>", lambda _: w.destroy())
         self.memory_ts = 0.0
@@ -609,14 +672,14 @@ class Views:
         self.period_note = tk.Label(bar, bg=CARD, fg=DIM, font=(FONT, 9))
         self.period_note.pack(side="left", padx=8)
         self.detail_buttons = self._choices(bar, {"streams": "Nach Stream", "trades": "Einzelne Trades"}, self.choose_detail, "right")
-        self.periods = Table(page, [("zeit", "Zeitraum", 125, 0), ("n", "Trades", 60, 0), ("gut", "Gewonnen", 80, 0), ("schlecht", "Verloren", 75, 0),
+        self.periods = Table(page, name="zeitraum", columns=[("zeit", "Zeitraum", 125, 0), ("n", "Trades", 60, 0), ("gut", "Gewonnen", 80, 0), ("schlecht", "Verloren", 75, 0),
                                     ("quote", "Quote", 60, 0), ("gesamt", "Ergebnis", 95, 1), ("prozent", "Vom Konto", 80, 0),
                                     ("bester", "Bester Stream", 150, 2)], on_click=lambda i, _: self.choose_period(i), row_height=24,
                              bold=("zeit", "gesamt"))
-        self.by_stream = Table(page, [("nr", "Nr.", 45, 0), ("name", "Stream", 210, 3), ("n", "Trades", 60, 0), ("gut", "Gewonnen", 80, 0),
+        self.by_stream = Table(page, name="je_stream", columns=[("nr", "Nr.", 45, 0), ("name", "Stream", 210, 3), ("n", "Trades", 60, 0), ("gut", "Gewonnen", 80, 0),
                                       ("schlecht", "Verloren", 75, 0), ("quote", "Quote", 60, 0), ("gesamt", "Ergebnis", 95, 1)],
                                sort=("gesamt", True), row_height=24, bold=("name", "gesamt"))
-        self.by_trade = Table(page, [("zu", "Geschlossen", 100, 0), ("nr", "Nr.", 45, 0), ("name", "Stream", 180, 3), ("markt", "Markt", 82, 0),
+        self.by_trade = Table(page, name="je_trade", columns=[("zu", "Geschlossen", 100, 0), ("nr", "Nr.", 45, 0), ("name", "Stream", 180, 3), ("markt", "Markt", 82, 0),
                                      ("signal", "Signal", 75, 0), ("lot", "Lot", 60, 0), ("grund", "Ende", 110, 0), ("gesamt", "Ergebnis", 95, 1)],
                               row_height=24, bold=("name", "gesamt"))
         self.periods.pack(side="left", fill="both", expand=True)
@@ -692,7 +755,7 @@ class Views:
         self.clock_buttons = self._choices(bar, {"stunde": "Uhrzeit", "wochentag": "Wochentag"}, self.choose_clock)
         self.clock_note = tk.Label(bar, bg=CARD, fg=DIM, font=(FONT, 9))
         self.clock_note.pack(side="left", padx=8)
-        self.times = Table(page, [("zeit", "Einstieg", 120, 0), ("n", "Demo-Trades", 100, 0), ("gut", "Gewonnen", 85, 0), ("schlecht", "Verloren", 80, 0),
+        self.times = Table(page, name="zeiten", columns=[("zeit", "Einstieg", 120, 0), ("n", "Demo-Trades", 100, 0), ("gut", "Gewonnen", 85, 0), ("schlecht", "Verloren", 80, 0),
                                   ("quote", "Quote", 65, 0), ("gesamt", "Ergebnis USD", 110, 1), ("pn", "Papier-Signale", 110, 0),
                                   ("pquote", "Quote Papier", 100, 0), ("pr", "Papier im Schnitt", 125, 1)], row_height=24, bold=("zeit", "gesamt"))
         self.times.pack(fill="both", expand=True)
@@ -729,7 +792,7 @@ class Views:
         self.rating_note.pack(fill="x", padx=8, pady=(4, 0))
         self.compare_note = tk.Label(page, bg=CARD, fg=GOLD, font=(FONT, 9), anchor="w")
         self.compare_note.pack(fill="x", padx=8, pady=(0, 2))
-        self.rating = Table(page, [("nr", "Nr.", 45, 0), ("name", "Stream", 210, 3), ("handeln", "Handeln", 75, 0), ("an", "Beobachten", 90, 0),
+        self.rating = Table(page, name="auswertung", columns=[("nr", "Nr.", 45, 0), ("name", "Stream", 210, 3), ("handeln", "Handeln", 75, 0), ("an", "Beobachten", 90, 0),
                                    ("n", "Trades", 60, 0), ("quote", "Quote", 60, 0), ("heute", "Heute", 80, 1), ("tage", "Letzte 5 Tage (heute rechts)", 290, 2),
                                    ("folge", "Verlusttage", 90, 0), ("gesamt", "Insgesamt", 95, 1), ("pquote", "Papier-Quote", 110, 0),
                                    ("pr", "Papier", 80, 0)], on_click=self.click_rating, sort=("gesamt", True), row_height=22,
@@ -783,35 +846,41 @@ class Views:
     def _trade_row(e: dict, floating: dict[int, float]) -> dict:
         def clock(ts):
             return time.strftime("%d.%m. %H:%M", time.localtime(ts)) if ts else "–"
-        value = e.get("geld", e.get("R", 0))
+        why = re.sub(r"Spread zu groß \((\d+ %).*", r"Spread \1 vom SL", e.get("hinweis", ""))
+        order, r = "Stop" if e.get("weg") == "stop" else "Limit", f"{e.get('R', 0):+.1f} R"
+        measured = e["art"] == "einzel"  # jeder Stream für sich, immer nur auf Papier
+        reason = f"  ({why})" if why else "" if measured else "  (Demo-Trades aus)"
         if e["status"] == "ausgelassen":
-            result = ("kein Trade", DIM)
+            result = (f"kein Trade{reason}", DIM, None)
         elif e["status"] == "wartet":
-            result = ("Limit-Order wartet", AMBER)
-        elif e["status"] != "läuft":
-            amount = f"{e['geld']:+.2f} USD" if "geld" in e else f"{e.get('R', 0):+.1f} R"
+            result = (f"{order}-Order wartet", AMBER, None)
+        elif e["demo"] and e["status"] != "läuft":  # echter Trade: das Geld zählt
+            value = e.get("geld", 0)
             mark = {"SL": "✖ SL"}.get(e["status"], ("✔ " if e["status"].startswith("TP") else "") + e["status"])
-            result = (f"{mark}  {amount}", GREEN if value > 0 else RED if value < 0 else DIM, value)
-        elif "hinweis" in e:
-            result = ("läuft auf Papier", DIM)
-        elif (f := floating.get(e.get("position"))) is not None:
-            result = ((f"TP{e['ziele']} ✔, " if e.get("ziele") else "") + f"läuft  {f:+.2f} USD", AMBER, f)
+            result = (f"{mark}  {value:+.2f} USD  ({r})", GREEN if value > 0 else RED if value < 0 else DIM, value)
+        elif e["demo"]:
+            f = floating.get(e.get("position"))
+            result = ((f"TP{e['ziele']} ✔, " if e.get("ziele") else "") + "läuft" + (f"  {f:+.2f} USD" if f is not None else ""), AMBER, f)
+        elif e["status"] == "läuft":
+            result = (f"nur Papier, läuft noch{reason}", DIM, None)
         else:
-            result = ("läuft", AMBER)
+            mark = "nach 24 Stunden beendet" if e["status"] == "abgelaufen" else e["status"]
+            result = (f"nur Papier: {mark} {r}{reason}", PAPER_GOOD if e.get("R", 0) > 0 else PAPER_BAD if e.get("R", 0) < 0 else DIM, e.get("R", 0) if measured else None)
         if e["demo"]:
-            kind = f"{'Limit' if e.get('order') else 'Demo'} {e['lot']:g} Lot" + (", von Hand" if e.get("hand") else "") + (f", Leiter {e['leiter']}" if e.get("leiter", 1) > 1 else "") + (f", Stufe {e['stufe'] + 1}" if e.get("stufe") or e.get("leiter", 1) > 1 else "")
+            kind = f"Echter Demo-Trade, {e['lot']:g} Lot" + (f", {order}" if e.get("order") else "") + (", von Hand" if e.get("hand") else "") + (f", Leiter {e['leiter']}" if e.get("leiter", 1) > 1 else "") + (f", Stufe {e['stufe'] + 1}" if e.get("stufe") or e.get("leiter", 1) > 1 else "")
+        elif e["status"] == "wartet":
+            kind = f"{order} {e['lot']:g} Lot"
         else:
-            why = e.get("hinweis", "")
-            kind = f"Limit {e['lot']:g} Lot" if e["status"] == "wartet" else ("" if e["status"] == "ausgelassen" else "Papier: ") + (re.sub(r"Spread zu groß \((\d+ %).*", r"Spread \1 vom SL", why) if why else "nur messen")
+            kind = "kein Trade" if e["status"] == "ausgelassen" else "nur Papier, kein Geld"
         if len(e.get("tps", [])) > 1 and (e["demo"] or e["status"] == "wartet"):
             kind += f", {len(e['tps'])} Ziele"
         long_, risk = e["richtung"] == "long", abs(e["entry"] - e["sl"])
-        ratio = abs(e["tp"] - e["entry"]) / risk if risk else None
-        return {"id": e.get("id", 0), "z": {
+        reward = abs(e["tp"] - e["entry"]) / risk if risk else None
+        return {"id": e.get("id", 0), "echt": e["demo"], "z": {
             "id": (str(e.get("id", "")), DIM, e.get("id", 0)), "auf": (clock(e["ts"]), TEXT, e["ts"]),
             "signal": ("▲ Long" if long_ else "▼ Short", GREEN if long_ else RED), "markt": (coin(e["symbol"]), TEXT),
             "entry": (price(e["entry"]), TEXT, e["entry"]), "sl": (price(e["sl"]), RED, e["sl"]), "tp": (price(e["tp"]), GREEN, e["tp"]),
-            "crv": (f"1 : {ratio:.1f}".replace(".", ",") if ratio else "–", TEXT, ratio),
-            "stream": (f"{'+'.join(map(str, e['nr']))}  {' + '.join(e['streams'])}", TEXT, e["nr"][0] if e["nr"] else 0), "art": (kind, DIM),
+            "crv": (ratio(e["entry"], e["sl"], e["tp"]), TEXT, reward),
+            "stream": (f"{'+'.join(map(str, e['nr']))}  {' + '.join(e['streams'])}", TEXT, e["nr"][0] if e["nr"] else 0), "art": (kind, GOLD if e["demo"] else DIM),
             "status": result, "zu": (clock(e.get("ende")), DIM, e.get("ende")), "bild": ("zeigen", BLUE) if e.get("bild") else ("–", DIM), "sehen": ("ansehen", BLUE),
-            "mt5": ("✔ drin", GREEN) if e["demo"] else ("✔ Limit", GREEN) if e["status"] == "wartet" else ("übertragen", BLUE)}}
+            "mt5": ("✔ drin", GREEN) if e["demo"] else (f"✔ {order}", GREEN) if e["status"] == "wartet" else ("übertragen", BLUE)}}

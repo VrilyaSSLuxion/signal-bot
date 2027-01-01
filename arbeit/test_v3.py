@@ -68,7 +68,7 @@ m.order_state=lambda k:('weg',0,0.); b._check_limits()
 # Alt, aber SL noch nicht erreicht: gilt weiter. SL erreicht: nicht
 e=sig(100.5,late=7000); assert e['demo']; b.trades['open']=[]; live.clear()
 hit={102.:'TP'}; e=sig(100.5,late=600); assert e['demo'],'TP1 war da, TP3 nicht'; b.trades['open']=[]; live.clear()
-hit={104.:'TP'}; assert sig(100.5,late=600)['hinweis']=='TP war schon erreicht'; hit={104.:'SL'}; assert sig(100.5,late=600)['hinweis']=='SL war schon erreicht'; hit={}
+hit={104.:'TP'}; assert sig(100.5,late=660)['hinweis']=='TP war schon erreicht'; hit={104.:'SL'}; assert sig(100.5,late=660)['hinweis']=='SL war schon erreicht'; hit={}
 n=len(sent); e=sig(100.5,tps=(100.2,103.,104.)); assert [x[0] for x in sent[n:]]==[103.,104.] and e['tps']==[103.,104.],'TP1 schon so gut wie erreicht'
 b.trades['open'][-1:]=[b.trades['open'][-1]]; t=b.trades['open'][-1]; ids=[x['position'] for x in t['teile']]
 res|={ids[0]:{'pnl':50.,'preis':103.,'ts':9.,'grund':'TP'},ids[1]:{'pnl':-50.,'preis':99.,'ts':5.,'grund':'SL'}}; b._check_closed(); assert e['status']=='TP1, Rest SL',e['status']

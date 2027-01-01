@@ -39,7 +39,7 @@ class ChartFeed:
             return f"{v:.10g}" if v else ""
         rows = ["M;" + message.replace(";", ",").replace("\n", " ")]
         for e in reversed(entries):
-            state = ("Limit" if e["status"] == "wartet" else "in MT5" if e["demo"] and e["status"] == "läuft" else e["status"] if e["demo"] else
+            state = (("Stop" if e.get("weg") == "stop" else "Limit") if e["status"] == "wartet" else "in MT5" if e["demo"] and e["status"] == "läuft" else e["status"] if e["demo"] else
                      {"läuft": "offen", "ausgelassen": "kein Trade"}.get(e["status"], e["status"]))
             fields = ("S", e["id"], int(e["ts"]), "+".join(str(n) for n in e["nr"]), " + ".join(e["streams"]), e["symbol"], e["richtung"], num(e["entry"]), num(e["sl"]),
                       *(num(t) for t in ((e.get("tps") or [e["tp"]]) + [None, None])[:3]), state, int(e["status"] in ("läuft", "wartet") and (e["demo"] or e["status"] == "wartet")))

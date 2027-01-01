@@ -14,7 +14,7 @@ from .levels import clean
 ROOT = Path(__file__).resolve().parent.parent
 STATE_DIR = ROOT / "state"
 STATE_DIR.mkdir(exist_ok=True)
-VERSION = "V4.1"
+VERSION = "V4.2"
 RESTART_CODE = 42            # damit bittet der Bot um einen frischen Neustart
 
 PAUSE_FILE = STATE_DIR / "PAUSED"
@@ -22,6 +22,7 @@ STATUS_FILE = STATE_DIR / "status.json"
 SIGNALS_LOG = STATE_DIR / "signals.jsonl"
 LEARNER_FILE = STATE_DIR / "learner.json"
 TRADES_FILE = STATE_DIR / "trades.json"
+WIDTHS_FILE = STATE_DIR / "spalten.json"          # Spaltenbreiten, die der Nutzer mit der Maus gezogen hat
 HISTORY_FILE = STATE_DIR / "verlauf_alt.jsonl"   # ältere fertige Einträge des Verlaufs, für die Auswertung
 NET_FILE = STATE_DIR / "netz.json"            # höchste gemessene Geschwindigkeit je Stunde
 SWITCH_FILE = STATE_DIR / "schalter.json"   # vom Bedienfenster geschrieben, gilt vor config.yaml

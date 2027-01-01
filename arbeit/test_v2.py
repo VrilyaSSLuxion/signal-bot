@@ -43,7 +43,7 @@ b.switches['zeit']={'an':True,'von':'10:00','bis':'10:01'}; real=time.localtime;
 M.all_streams=lambda:[{'name':'A','handeln':False}]; e=sig(); assert 'nur Papier' in e['hinweis']; M.all_streams=lambda:[]
 n=len(sent); e=sig(120); assert e['demo'] and len(sent)==n+1,'2 Minuten alt: noch handeln'
 e=sig(1200); assert e['status']=='ausgelassen' and 'zu alt' in e['hinweis'] and len(sent)==n+1,'20 Minuten alt ohne Limit: nicht mehr'
-hit[0]='SL'; e=sig(120); assert e['hinweis']=='SL war schon erreicht' and len(sent)==n+1; hit[0]=''
+hit[0]='SL'; old=b.switches['nachholen']; b.switches['nachholen']=20; e=sig(700); b.switches['nachholen']=old; assert e['hinweis']=='SL war schon erreicht' and len(sent)==n+1; hit[0]=''
 b.switches['limit']='limit'
 e=sig(1200,entry=100.1); assert e['demo'] and len(sent)==n+2 and not lim,'Kurs nicht schlechter als der Einstieg: sofort'
 q[:]=[100.8,100.9]; e=sig(1200); assert e['status']=='wartet' and lim[-1][2]==100. and lim[-1][3:5]==(99.,102.) and len(sent)==n+2,'Kurs weg: Limit am Einstieg'

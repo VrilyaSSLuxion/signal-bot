@@ -18,11 +18,11 @@ import winerror
 from .common import ROOT, VERSION, STATE_DIR, STATUS_FILE, STOP_FILE, TRADES_FILE, load_config, load_switches, read_json, write_json
 from .common import FRESH_FILE, PREVIEW_DIR, PREVIEW_FILE, RELOAD_FILE, SWITCH_FILE
 from .levels import LIMITS, TIMEFRAMES, clock, coin, fmt as price
-from .bild import Zoom
+from .bild import Tabs, Zoom
 from .pool import POOL_FILE, all_streams, check, clean_url, next_nr, save_streams
 from .stil import AMBER, BAD, BG, BLUE, CARD, DIM, EDGE, FONT, GOLD, GREEN, HEAD, LINE, RED, TEXT, paint
 from .table import Table
-from .views import EA_TITLE, HISTORY, INFO_TITLE, MARKET_COLUMNS, NAMES, STREAM_COLUMNS, SYMBOLS, Views
+from .views import EA_TITLE, HISTORY, INFO_TITLE, MARKET_COLUMNS, NAMES, STREAM_COLUMNS, SYMBOLS, Views, ratio
 
 TRIGGERS = {"Jeder Stream einzeln": 1, **{f"Mindestens {n} Streams einig": n for n in range(2, 7)}}
 PYTHON = str(ROOT / ".venv" / "Scripts" / "python.exe")
@@ -92,7 +92,7 @@ class Panel(Views):
         self.stream_charts: dict[int, list] = {}
         self.memory_win: tk.Toplevel | None = None
         self.memory_ts = 0.0
-        self.signal: Zoom | None = None       # Fenster mit Screenshot und den Werten zum Übertragen
+        self.signal_win: Tabs | None = None   # Fenster mit einem Tab je Signal
         self.messages: list[dict] = []        # aus meldungen.jsonl, das neueste zuletzt
         self.messages_stamp = 0.0
         self.messages_win: tk.Toplevel | None = None
@@ -152,7 +152,7 @@ class Panel(Views):
         self.markets_back = self.folded == {"maerkte"}  # beim Schließen der Einstellungen die Märkte wieder zeigen
 
         body, _ = self._section("maerkte", "MÄRKTE")
-        self.markets_table = Table(body, MARKET_COLUMNS, on_click=lambda sym, _: self.choose_market(sym), row_height=22,
+        self.markets_table = Table(body, MARKET_COLUMNS, name="maerkte", on_click=lambda sym, _: self.choose_market(sym), row_height=22,
                                    bold=("markt", "floating", "heute", "gesamt"))
         self.markets_table.pack(fill="both", expand=True)
 
@@ -173,7 +173,7 @@ class Panel(Views):
         self.tool_note = tk.Label(tools, bg=HEAD, fg=DIM, font=(FONT, 9),
                                   text="Rechtsklick = Menü")
         self.tool_note.pack(side="left", padx=10)
-        self.table = Table(body, STREAM_COLUMNS, on_click=self.click_stream, on_double=lambda i: self.view(i[0]), menu=self.stream_menu,
+        self.table = Table(body, STREAM_COLUMNS, name="streams", on_click=self.click_stream, on_double=lambda i: self.view(i[0]), menu=self.stream_menu,
                            row_height=24, bold=("name", "signal"))
         self.table.pack(fill="both", expand=True)
 
@@ -196,7 +196,7 @@ class Panel(Views):
         trades.pack(fill="both", expand=True)
         self.trade_tabs, self.history = trades, {}
         for key, title in (("gemeinsam", "Trades und Signale"), ("einzel", "Einzelne Streams")):
-            self.history[key] = t = Table(trades, HISTORY, on_click=lambda i, col, k=key: self.click_trade(k, i, col),
+            self.history[key] = t = Table(trades, HISTORY, name=key, on_click=lambda i, col, k=key: self.click_trade(k, i, col),
                                           on_double=lambda i, k=key: self.click_trade(k, i), menu=lambda i, k=key: self.trade_menu(k, i),
                                           row_height=24, bold=("status",))
             trades.add(t, text=title)
@@ -980,7 +980,8 @@ class Panel(Views):
         long_ = x["richtung"] == "long"
         self.popup(f"{'▲ LONG' if long_ else '▼ SHORT'} {NAMES[x['symbol']]}   {time.strftime('%H:%M', time.localtime(x['ts']))}\n"
                    f"Stream {x['nr']}: {x['stream']}\n"
-                   f"Einstieg {price(x['entry'])}, SL {price(x['sl'])}, TP {price(x['tp'])}\n{x['ergebnis']}",
+                   f"Einstieg {price(x['entry'])}, SL {price(x['sl'])}, TP {price(x['tp'])}\n"
+                   + (f"Risk-Reward {ratio(x['entry'], x['sl'], x['tp'])}\n" if x["entry"] and x["sl"] and x["tp"] else "") + x["ergebnis"],
                    x["nr"], "#17804f" if long_ else "#b0333a", x.get("bild", ""), x.get("id", 0))
 
     def refresh(self) -> None:

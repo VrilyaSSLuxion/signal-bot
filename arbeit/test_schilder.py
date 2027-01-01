@@ -16,7 +16,12 @@ r+=[t.update('s|M5','E',S('short',.79),420.+n*30) for n in range(3)]; assert not
 r=[t.update('s|M5','E',S('long',.9),600.+n*30) for n in range(2)]; assert r==[False,True],r
 # Gespeicherte Bilder von ForexLia: Felder der Tabelle sind keine Schilder
 import glob,numpy as np
+from pathlib import Path
 for f in glob.glob('state/bilder/*_17_*.jpg'):
+    if Path(f).name>'20270101-07': continue  # ab hier zeigen Bilder auch echte neue Schilder rechts
     im=cv2.imdecode(np.fromfile(f,np.uint8),1)[40:]
     for h in (im[:,:655],im[:,655:]): assert all(x<.65 for x,_ in find_signs(h)),f
 print('Tabelle ok')
+f=Path('state/bilder/20270101-072229_17_ETHUSD.jpg')
+if f.exists():
+    h=cv2.imdecode(np.fromfile(f,np.uint8),1)[40:,655:]; assert find_signs(h)[-1][1]=='long' and .8<find_signs(h)[-1][0]<.9; print('Echtes Buy-Schild ok')
