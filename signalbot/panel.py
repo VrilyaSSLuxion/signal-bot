@@ -90,6 +90,8 @@ class Panel(Views):
         self.ea_nr: set[int] = set()
         self.ea_stamp = 0.0
         self.stream_charts: dict[int, list] = {}
+        self.memory_win: tk.Toplevel | None = None
+        self.memory_ts = 0.0
         self.signal: Zoom | None = None       # Fenster mit Screenshot und den Werten zum Übertragen
         self.messages: list[dict] = []        # aus meldungen.jsonl, das neueste zuletzt
         self.messages_stamp = 0.0
@@ -124,7 +126,7 @@ class Panel(Views):
         tiles.pack(fill="x", padx=12, pady=6)
         self.tiles, self.tile_titles = {}, {}
         for key, title in (("konto", "Demo-Konto"), ("heute", "Gewinn heute"), ("floating", "Floating"), ("trades", "Offene Trades"),
-                           ("long", "Long / Short"), ("streams", "Livestreams"), ("netz", "Internet der Streams"), ("letzter", "Letzter Trade"),
+                           ("long", "Long / Short"), ("streams", "Livestreams"), ("netz", "Internet"), ("speicher", "Speicher (anklicken)"), ("letzter", "Letzter Trade"),
                            ("signal", "Letztes Signal (anklicken)")):
             c = tk.Frame(tiles, bg=CARD, padx=11, pady=3, highlightthickness=2, highlightbackground=EDGE)
             c.pack(side="left", fill="both", expand=True, padx=4)
@@ -139,6 +141,8 @@ class Panel(Views):
                 self.short_label.pack(side="left", padx=(8, 0))
         self.tiles["signal"].config(cursor="hand2")
         self.tiles["signal"].bind("<Button-1>", lambda _: self.view_last_signal())
+        self.tiles["speicher"].config(cursor="hand2")
+        self.tiles["speicher"].bind("<Button-1>", lambda _: self.open_memory())
 
         area = tk.Frame(r, bg=BG)
         area.pack(fill="both", expand=True, padx=16, pady=(2, 8))
@@ -772,7 +776,7 @@ class Panel(Views):
             self.net_note.config(text="Der Bot läuft gerade nicht.")
             return
         enough = n.get("reicht")
-        self.tiles["netz"].config(text=mbit(n["bot"]) + (f", reicht für ~{enough}" if enough is not None else ""), fg=TEXT)
+        self.tiles["netz"].config(text=mbit(n["bot"]) + "", fg=TEXT)
         self.net_note.config(text="\n".join((
             f"Alle Streams zusammen: {mbit(n['bot'])}",
             f"Ein Stream im Schnitt: {mbit(n['je_stream'], 2)}",
@@ -999,6 +1003,7 @@ class Panel(Views):
         self.table.set_rows([x for x in rows if self.kind in (None, x["art"]) and (x.get("titel") or self.market in (None, x["sym"]))])
         self._mark(self.kind_buttons, self.kind)
         self.show_net(d if active else {})
+        self.show_memory(d if active else {})
         self.show_assets(d if active else {}, rows)
         self.show_history({p["position"]: p["floating"] for p in d.get("positionen", [])} if active else {})
         self.show_preview(d.get("streams", {}) if active else {})

@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 import tkinter as tk
 from tkinter import ttk
 import webbrowser
 
-from . import auswertung as stats
+from . import auswertung as stats, speicher
 from .common import SHARP_FILE, MESSAGE_FILE, ORDER_DIR, PICTURE_DIR, PREVIEW_DIR, RELOAD_FILE, STATUS_FILE, load_switches, read_json, write_json
 from .levels import DEFAULTS, coin, fmt as price, next_ladder
 from .pool import all_streams, save_streams
@@ -272,6 +273,58 @@ class Views:
         over = ((b["kurs"] >= goal) or (b["kurs"] <= v["sl"])) if long_ else ((b["kurs"] <= goal) or (b["kurs"] >= v["sl"]))
         w.info.config(fg=AMBER if over else DIM, text=f"Kurs jetzt {price(b['kurs'])}.  Etwa {lot:.2f} Lot{ladder_text}, Verlust beim Stop-Loss etwa {lot * per_lot * risk:.0f} USD, Chance-Risiko 1 : {abs(goal - v['entry']) / risk if risk else 0:.1f}."
                       + ("  Achtung: Stop-Loss oder Ziel ist beim jetzigen Kurs schon erreicht." if over else "  Nur Demo-Konto."))
+
+    # ---------- Speicher ----------
+    def open_memory(self) -> None:
+        if self.memory_win is not None and self.memory_win.winfo_exists():
+            self.memory_win.destroy()
+            return
+        self.memory_win = w = tk.Toplevel(self.root, bg=BG)
+        w.title("Speicher")
+        w.geometry(f"700x{min(640, w.winfo_screenheight() - 160)}+{self.root.winfo_rootx() + 300}+{self.root.winfo_rooty() + 90}")
+        tk.Label(w, text="Wohin geht der Speicher?", bg=BG, fg=GOLD, font=(FONT, 15, "bold")).pack(anchor="w", padx=14, pady=(10, 4))
+        self.memory_bars = tk.Canvas(w, bg=BG, height=92, highlightthickness=0)
+        self.memory_bars.pack(fill="x", padx=14)
+        tk.Label(w, bg=BG, fg=DIM, font=(FONT, 9), justify="left", anchor="w", wraplength=660, text=(
+            "„Im Arbeitsspeicher“ liegt gerade wirklich im schnellen Speicher. „Insgesamt belegt“ zählt auch, was Windows auf die Festplatte ausgelagert hat. "
+            "Ist „Insgesamt“ voll, können Programme abstürzen.")).pack(fill="x", padx=14, pady=(2, 8))
+        box = tk.Frame(w, bg=CARD, highlightthickness=1, highlightbackground=EDGE)
+        box.pack(fill="both", expand=True, padx=14, pady=(0, 14))
+        self.memory_table = Table(box, [("name", "Programm", 250, True), ("anzahl", "Prozesse", 80, False), ("ram", "Im Arbeitsspeicher", 145, False), ("belegt", "Insgesamt belegt", 135, False)], bold=("name",))
+        self.memory_table.pack(fill="both", expand=True)
+        w.bind("<Escape>", lambda _: w.destroy())
+        self.memory_ts = 0.0
+        w.after(80, lambda: w.winfo_exists() and self.show_memory(read_json(STATUS_FILE, {})))
+
+    def show_memory(self, d: dict) -> None:
+        """Kachel mit dem freien Speicher, bei offenem Fenster auch die Aufteilung nach Programmen."""
+        if time.time() - self.memory_ts < 3:
+            return
+        self.memory_ts, m = time.time(), speicher.totals()
+
+        def gb(v):
+            return f"{v:.1f}".replace(".", ",")
+
+        def level(free, whole):
+            return RED if free < 0.05 * whole else AMBER if free < 0.12 * whole else GREEN
+        worst = min((m["ram_frei"] / m["ram"], level(m["ram_frei"], m["ram"])), (m["gesamt_frei"] / m["gesamt"], level(m["gesamt_frei"], m["gesamt"])))[1]
+        self.tiles["speicher"].config(text=f"{gb(m['ram'] - m['ram_frei'])} von {gb(m['ram'])} GB", fg=TEXT if worst == GREEN else worst)
+        if self.memory_win is None or not self.memory_win.winfo_exists():
+            return
+        c, wide = self.memory_bars, max(300, self.memory_bars.winfo_width())
+        c.delete("all")
+        for y, title, free, whole in ((0, "Arbeitsspeicher", m["ram_frei"], m["ram"]), (46, "Insgesamt mit Auslagerungsdatei", m["gesamt_frei"], m["gesamt"])):
+            c.create_text(0, y + 8, anchor="w", text=title, fill=TEXT, font=(FONT, 10, "bold"))
+            c.create_text(wide - 2, y + 8, anchor="e", text=f"{gb(whole - free)} von {gb(whole)} GB belegt, {gb(free)} frei", fill=DIM, font=(FONT, 10))
+            c.create_rectangle(0, y + 20, wide - 2, y + 34, fill=LINE, outline="")
+            c.create_rectangle(0, y + 20, (wide - 2) * (1 - free / whole), y + 34, fill=level(free, whole), outline="")
+        try:
+            groups = speicher.by_program([os.getpid(), *d.get("pids", [])])
+        except OSError:
+            return
+        self.memory_table.set_rows([{"id": g["name"], "z": {
+            "name": (g["name"], GOLD if g["bot"] else TEXT), "anzahl": (str(g["anzahl"]), DIM, g["anzahl"]),
+            "ram": (f"{gb(g['ram'])} GB", TEXT, g["ram"]), "belegt": (f"{gb(g['belegt'])} GB", TEXT, g["belegt"])}} for g in groups if g["belegt"] >= 0.05 or g["bot"]])
 
     # ---------- Meldungen ----------
     def open_messages(self) -> None:

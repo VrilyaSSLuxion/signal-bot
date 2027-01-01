@@ -23,6 +23,9 @@ assert name == f"gemeinsam_{e['id']}.json" and o['sl'] == 48000.5 and o['lot'] =
 x.messages.append(dict(ts=time.time(), art='warnung', text=f"ACHTUNG: Signal Nr. {e['id']} nicht übertragen: Test")); x.watch_signal({}, True); assert 'nicht übertragen' in w.info['text'] and w.buttons[0]['state'] == 'normal'
 w.buttons[0].invoke(); o = [z for z in written if z[0].startswith('gemeinsam_')][-1][1]; assert o['weg'] == 'limit'
 x.messages.append(dict(ts=time.time(), art='trade', text=f"Signal Nr. {e['id']} von dir übertragen, als Limit-Order")); x.watch_signal({}, True); assert 'von dir' in w.info['text'] and w.buttons[0]['state'] == 'disabled'; w.destroy()
+# Speicher
+assert ' von ' in x.tiles['speicher']['text']; x.open_memory(); wait(.6); names = [q['z']['name'][0] for q in x.memory_table.shown]; print(names[:6]); assert 'Signal-Bot mit Stream-Fenstern' in names and len(names) > 5
+big = [q['z']['belegt'][2] for q in x.memory_table.shown]; assert big == sorted(big, reverse=True); pic(x.memory_win, 'speicher', 'Spe4'); x.open_memory(); assert not x.memory_win.winfo_exists()
 # Live-Ansicht
 nr = next(s['nr'] for s in pool.all_streams()); x.view(nr); wait(.2); assert x.big.canvas.find_all(); wait(1.5); assert x.big.percent == 50; x.big.step(1); pic(x.big, 'ansicht', 'Big4'); x.open_big(nr); x.big.destroy(); wait(.3)
 t = x.tiles; t['konto'].config(text='verdeckt'); x.fold('einstellungen', True); x.fold('maerkte', False); x.fold('streams', False); r.update(); snap('v4_haupt')

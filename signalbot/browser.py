@@ -192,6 +192,10 @@ class StreamBrowser:
                 if win32gui.IsWindow(h) and not win32gui.IsIconic(h) and win32gui.GetWindowRect(h)[0] > HIDDEN_X + 500:
                     self._place(h)
 
+    def pids(self) -> set[int]:
+        """Die Edge-Prozesse, denen die Stream-Fenster gehören, für die Anzeige des Speichers."""
+        return {win32process.GetWindowThreadProcessId(h)[1] for h in self.windows.values() if win32gui.IsWindow(h)}
+
     def minimized(self) -> list[str]:
         return [k for k, h in self.windows.items() if win32gui.IsWindow(h) and win32gui.IsIconic(h)]
 

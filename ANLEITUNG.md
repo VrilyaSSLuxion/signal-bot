@@ -1,4 +1,4 @@
-# Signal-Bot V4: Bedienung
+# Signal-Bot V4.1: Bedienung
 
 Der Bot öffnet mehrere YouTube-Signal-Streams, liest die Signale aus den Charts, stimmt sie ab und
 verfolgt sie auf Papier. Orders gibt er nur, wenn du es einschaltest, und nur auf einem Demo-Konto.
@@ -21,6 +21,7 @@ Keine Anlageberatung. Die alte Fassung mit Konzept liegt in `alt/`.
 - **Durchschalten:** Zeiten und Internet. Nur wenige Streams sind offen, die anderen werden zum Beispiel alle 5 Minuten geprüft.
 - **Meldungen:** Knopf oben, neueste zuerst. Ein Signal anklicken öffnet den Screenshot.
 - **Bilder:** Plus, Minus, Mausrad oder „Einpassen“, mit der Maus verschieben. „In 1080p neu aufnehmen“ holt ein schärferes Bild, aber vom jetzigen Stand des Streams.
+- **Speicher:** Kachel oben. Anklicken zeigt, welches Programm wie viel Speicher braucht. Gelb = wird knapp, rot = fast voll.
 - **Dashboard in MT5:** Im Navigator unter Indikatoren „SignalBot_Dashboard“ auf einen Chart ziehen. Es zeigt die letzten Signale mit den Knöpfen „Markt“ und „Limit“. Den Auftrag führt der Bot aus, er muss also laufen.
 
 ## Versionen

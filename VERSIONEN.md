@@ -1,5 +1,8 @@
 # Versionen
 
+## V4.1 (01.01.2027)
+- Kachel „Speicher“: wie voll der Arbeitsspeicher ist. Anklicken zeigt, welches Programm wie viel braucht
+
 ## V4 (01.01.2027)
 - Signale auf Knopfdruck in MT5 übertragen, als Limit-Order oder zum Marktpreis: im Fenster vom Screenshot, in der Spalte „In MT5“ oder mit dem neuen Dashboard direkt in MT5
 - „Kurs schon weiter“ einstellbar: Limit-Order am Einstieg, sofort zum Marktpreis, oder nah dran Markt und sonst Limit

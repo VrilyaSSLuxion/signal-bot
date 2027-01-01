@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
 import statistics
@@ -240,8 +241,8 @@ class Bot:
             return True
         if time.time() - self.last_memory_note > 1800:
             self.last_memory_note = time.time()
-            self._notify(f"ACHTUNG: Arbeitsspeicher fast voll (noch {free:.1f} GB). Ich öffne keine weiteren Streams, "
-                         "bitte andere Programme oder Browser-Tabs schließen")
+            self._notify(f"ACHTUNG: Speicher samt Auslagerungsdatei fast voll (noch {free:.1f} GB). Ich öffne keine weiteren Streams, "
+                         "bitte andere Programme oder Browser-Tabs schließen. Was wie viel braucht: Kachel „Speicher“ anklicken")
         return False
 
     @staticmethod
@@ -1438,7 +1439,7 @@ class Bot:
         weights = self.learner.streams.weights(self.streams)
         ready = [n for n in self.streams if n in self.sharp and n not in self.loading]
         self.net.measure(len(ready) if len(ready) > 3 and all(self.sharp[n] >= SHARP or n in self.soft or n in self.low for n in ready) else 0)
-        write_json(STATUS_FILE, {"ts": time.time(), "scharf": self.sharp_state, "handelszeit": in_hours(self.switches), "limits": len(self.trades["limit"]),
+        write_json(STATUS_FILE, {"ts": time.time(), "pids": [os.getpid(), *self.browser.pids()], "scharf": self.sharp_state, "handelszeit": in_hours(self.switches), "limits": len(self.trades["limit"]),
                                  "internet": self.net.report() | {"offen": len(self.streams), "grenze": self._places(), "warten": len(self.queue)},
                                  "info": self.info, "spreads": self.spreads, "sparsam": len(self.low),
                                  "abweichung": {s: statistics.median(v) for s in self.cfg["symbols"] if (v := [
