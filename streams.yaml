@@ -6,6 +6,7 @@
 # timeframe: Zeitebene des Charts (M1, M5, M15, ...) oder auto = aus der Kopfzeile lesen
 # bereiche:  (optional) Lage der Charts im Bild als Anteil 0..1: [links, oben, rechts, unten]
 # art:       (optional) level | pfeile | farbschild | diamondschild | bedingung | position | tabelle (Zeile "Current Position") | liste (Trade-Liste eines Bots), wenn nur diese Art gelesen werden soll
+#            dreiecke (Market Liberator) | punkte (AutoFX, Höhe = Stop-Loss)
 #            text:<Muster> = fester Satz im Bild, z. B. text:BOT SIGNAL.*(LONG|SHORT)
 # zeitweise: true = nur manchmal live, keine Meldung, wenn er fehlt
 # zoom:      (optional) Vergrößerung vor dem Lesen, Standard 2, bei winziger Schrift 2.5 bis 3
@@ -614,9 +615,75 @@ streams:
   handeln: false
 - nr: 66
   name: Live Forex Trading BTC 15m
-  url: https://www.youtube.com/watch?v=FknJejOgFc8
+  url: https://www.youtube.com/watch?v=f7u0QC52Rc4
   charts: [BTCUSD]
   timeframe: M15
   betreiber: live forex trading
   kanal: Live Forex Trading
+  handeln: false
+- nr: 67
+  name: Miki Market Liberator BTC
+  url: https://www.youtube.com/watch?v=bJAutNu3o7s
+  charts: [BTCUSD]
+  timeframe: auto
+  betreiber: miki
+  art: dreiecke
+  bereiche:
+  - [0.03, 0.035, 0.832, 0.635]
+  kanal: Miki
+  zoom: 2
+  handeln: true
+- nr: 68
+  name: AutoFX BTC 5m
+  url: https://www.youtube.com/watch?v=V8Xw20Biewc
+  charts: [BTCUSD]
+  timeframe: M5
+  betreiber: autofx
+  art: punkte
+  bereiche:
+  - [0, 0, 1, 0.88]
+  kanal: AutoFX
+  zoom: 3
+  handeln: false
+- nr: 69
+  name: The Reversal Trader BTC+Gold
+  url: https://www.youtube.com/channel/UCgZDa5LJcY2dk0AcWjwTWog/live
+  charts: [BTCUSD, XAUUSD]
+  timeframe: auto
+  betreiber: the reversal trader
+  bereiche:
+  - [0, 0, 1, 1]
+  - [0, 0, 1, 1]
+  kanal: The Reversal Trader
+  zeitweise: true
+  handeln: false
+- nr: 70
+  name: Wealth By Trading Gold+BTC
+  url: https://www.youtube.com/channel/UCNeAcTFkhMzVa8YvnkdxKSA/live
+  charts: [XAUUSD, BTCUSD]
+  timeframe: auto
+  betreiber: wealth by trading
+  bereiche:
+  - [0, 0, 1, 1]
+  - [0, 0, 1, 1]
+  kanal: Wealth By Trading
+  zeitweise: true
+  handeln: false
+- nr: 71
+  name: TradeProsTV BTC
+  url: https://www.youtube.com/channel/UCGTRPMFk1WiFEIM_FW1t3Ag/live
+  charts: [BTCUSD]
+  timeframe: auto
+  betreiber: tradeprostv
+  kanal: TradeProsTV
+  zeitweise: true
+  handeln: false
+- nr: 72
+  name: Daily Trading Tips Bookmap BTC
+  url: https://www.youtube.com/watch?v=XIyocP-yr9E
+  charts: [BTCUSD]
+  timeframe: auto
+  betreiber: dailytradingtips
+  kanal: Daily Trading Tips
+  kategorie: info
   handeln: false

@@ -11,6 +11,43 @@ GRIP = 5        # so nah am Strich zwischen zwei Spalten lässt er sich ziehen
 SMALLEST = 28   # schmaler wird keine Spalte
 
 
+def tip_window(parent, text: str, x: int, y: int) -> tk.Toplevel:
+    """Kleines Fenster mit dem ganzen Text neben der Maus."""
+    t = tk.Toplevel(parent)
+    t.overrideredirect(True)
+    t.attributes("-topmost", True)
+    tk.Label(t, text=text, bg=HEAD, fg=TEXT, font=(FONT, 10), padx=9, pady=5, wraplength=620, justify="left", highlightthickness=1, highlightbackground=GOLD).pack()
+    t.update_idletasks()
+    t.geometry(f"+{min(x + 12, t.winfo_screenwidth() - t.winfo_reqwidth() - 8)}+{min(y + 18, t.winfo_screenheight() - t.winfo_reqheight() - 50)}")
+    return t
+
+
+class Hint:
+    """Zeigt zu einem oder mehreren Feldern den ganzen Text, solange die Maus darauf bleibt."""
+
+    def __init__(self, widgets, text) -> None:
+        self.text, self.job, self.win = text, None, None
+        for w in widgets:
+            w.bind("<Enter>", self._enter, add="+")
+            w.bind("<Leave>", self._leave, add="+")
+
+    def _enter(self, e) -> None:
+        self._leave(e)
+        self.job = e.widget.after(350, lambda: self._show(e))
+
+    def _show(self, e) -> None:
+        self.job = None
+        if text := self.text():
+            self.win = tip_window(e.widget, text, e.x_root, e.y_root)
+
+    def _leave(self, e) -> None:
+        if self.job:
+            e.widget.after_cancel(self.job)
+        if self.win is not None:
+            self.win.destroy()
+        self.job = self.win = None
+
+
 class Table(tk.Frame):
     """columns: [(Schlüssel, Titel, Breite, dehnbar)].
 
@@ -34,7 +71,7 @@ class Table(tk.Frame):
         self.name, self.drag = name, None  # drag = (Spalte, Mausposition, Breite am Anfang)
         saved = read_json(WIDTHS_FILE, {}).get(name, {}) if name else {}
         keys = [c[0] for c in self.columns]
-        self.widths: dict[str, int] = {k: max(SMALLEST, int(saved[k])) for k in keys} if set(saved) == set(keys) else {}  # leer = von selbst
+        self.widths: dict[str, int] = {k: max(SMALLEST, int(saved.get(k, next(c[2] for c in self.columns if c[0] == k)))) for k in keys} if set(saved) & set(keys) else {}  # leer = von selbst
         self.tip, self.tip_cell, self.tip_job = None, None, None
         self.head = tk.Canvas(self, height=row_height, bg=HEAD, highlightthickness=0, cursor="hand2")
         self.body = tk.Canvas(self, bg=CARD, highlightthickness=0, height=row_height)
@@ -50,7 +87,8 @@ class Table(tk.Frame):
         self.head.bind("<ButtonRelease-1>", self._head_release)
         self.head.bind("<Double-Button-1>", self._head_double)
         self.head.bind("<Button-3>", self._head_menu)
-        self.head.bind("<Motion>", lambda e: self.head.config(cursor="sb_h_double_arrow" if self._grip(e) is not None else "hand2"))
+        self.head.bind("<Motion>", self._head_hover)
+        self.head.bind("<Leave>", lambda _: self._hide_tip())
         self.body.bind("<Motion>", self._hover)
         self.body.bind("<Leave>", lambda _: self._hide_tip())
         self.body.bind("<Shift-MouseWheel>", lambda e: (self.body.xview_scroll(-e.delta // 120, "units"), "break")[1])
@@ -220,7 +258,7 @@ class Table(tk.Frame):
             self.draw()
 
     def _head_double(self, e) -> None:
-        """Doppelklick auf den Strich: so breit wie der längste Text in der Spalte."""
+        """Doppelklick auf den Strich: so breit wie der längste Wert in der Spalte. Der Titel darf dabei gekürzt werden."""
         i = self._grip(e)
         if i is None:
             self._sort_click(e)  # schneller zweiter Klick auf den Titel: weiter sortieren
@@ -228,7 +266,7 @@ class Table(tk.Frame):
         key, title = self.columns[i][0], self.columns[i][1]
         self._freeze()
         texts = [(str(r["z"][key][0]), key in self.bold or bool(r.get("summe"))) for r in self.rows if not r.get("titel") and r["z"].get(key)]
-        self.widths[key] = min(900, max([self.fonts[1].measure(title + " ▼") + 18] + [self.fonts[b].measure(t) + 20 for t, b in texts]))
+        self.widths[key] = min(900, max([SMALLEST] + [self.fonts[b].measure(t) + 20 for t, b in texts])) if texts else self.fonts[1].measure(title + " ▼") + 18
         self.drag = None
         self._save_widths()
         self.draw()
@@ -244,6 +282,19 @@ class Table(tk.Frame):
         m.tk_popup(e.x_root, e.y_root)
 
     # ---------- Ganzer Text unter der Maus ----------
+    def _head_hover(self, e) -> None:
+        grip = self._grip(e) is not None
+        self.head.config(cursor="sb_h_double_arrow" if grip else "hand2")
+        edges, x = self._edges(), self.head.canvasx(e.x)
+        i = next((i for i in range(len(self.columns)) if edges[i] <= x < edges[i + 1]), None)
+        cell = None if grip or i is None else ("kopf", self.columns[i][0])
+        if cell == self.tip_cell:
+            return
+        self._hide_tip()
+        if cell and self._fit(title := self.columns[i][1], edges[i + 1] - edges[i] - 10, True) != title:
+            self.tip_cell = cell
+            self.tip_job = self.after(350, lambda: self._show_tip(title, e.x_root, e.y_root))
+
     def _hover(self, e) -> None:
         row, col = self._hit(e)
         cell = (row["id"], col) if row and col else None
@@ -259,13 +310,7 @@ class Table(tk.Frame):
         self.tip_job = self.after(350, lambda: self._show_tip(text, e.x_root, e.y_root))
 
     def _show_tip(self, text: str, x: int, y: int) -> None:
-        self.tip_job = None
-        self.tip = t = tk.Toplevel(self)
-        t.overrideredirect(True)
-        t.attributes("-topmost", True)
-        tk.Label(t, text=text, bg=HEAD, fg=TEXT, font=(FONT, 10), padx=9, pady=5, wraplength=620, justify="left", highlightthickness=1, highlightbackground=GOLD).pack()
-        t.update_idletasks()
-        t.geometry(f"+{min(x + 12, t.winfo_screenwidth() - t.winfo_reqwidth() - 8)}+{min(y + 18, t.winfo_screenheight() - t.winfo_reqheight() - 50)}")
+        self.tip_job, self.tip = None, tip_window(self, text, x, y)
 
     def _hide_tip(self) -> None:
         if self.tip_job:

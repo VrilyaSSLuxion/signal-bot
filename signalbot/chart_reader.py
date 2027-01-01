@@ -62,7 +62,8 @@ def ocr_boxes(img: np.ndarray) -> list[tuple[str, float, float, float]]:
     out = []
     for box, text, conf in zip(res.boxes, res.txts, res.scores):
         cx, cy = np.asarray(box).mean(axis=0)
-        out.append((str(text).upper(), float(conf), float(cx) / w, float(cy) / h))
+        text = re.sub(r"(?<![\d.,])(\d{1,3})\.(\d{3})\.(\d\d)(?!\d)", r"\1,\2.\3", str(text).upper())  # "48.961.98" ist 48,961.98
+        out.append((text, float(conf), float(cx) / w, float(cy) / h))
     return out
 
 
@@ -313,6 +314,29 @@ SIGN_STYLES = {"farbschild": (172, 50, 70, 215, 10, 30, 8, 18, 0.7),       # For
                "diamondschild": (166, 78, 92, 255, 21, 28, 12, 17, 0.9)}   # Diamond Algo mit zwei Charts
 
 
+_Y, _X = np.mgrid[0:9, 0:9]
+RAUTE, DREIECK = (abs(_X - 4) + abs(_Y - 4) <= 4).astype(np.uint8), (abs(_X[:7, 1:8] - 4) <= (_Y[:7, 1:8] + 1) / 2).astype(np.uint8)
+PUNKT = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+
+
+def find_marks(img: np.ndarray, style: str) -> list[tuple[float, float, str]]:
+    """Kleine Zeichen an Farbe und Form erkennen: [(x, y, long|short)] von links nach rechts.
+
+    dreiecke = Market Liberator: türkises Dreieck = long, große rote Raute = short, die kleinen Rauten zählen nicht.
+    punkte = AutoFX: runder Punkt am Anfang der Stop-Linie, grün = long, rot = short."""
+    hsv, (h, w) = cv2.cvtColor(img, cv2.COLOR_BGR2HSV), img.shape[:2]
+    if style == "dreiecke":
+        kinds = ((cv2.inRange(hsv, (85, 90, 140), (98, 255, 255)), DREIECK, "long"), (cv2.inRange(hsv, (0, 130, 200), (7, 190, 255)), RAUTE, "short"))
+        small, big = 8, 12
+    else:
+        red = cv2.inRange(hsv, (0, 200, 130), (6, 255, 255)) | cv2.inRange(hsv, (174, 200, 130), (180, 255, 255))
+        kinds = ((cv2.inRange(hsv, (52, 120, 130), (68, 255, 255)), PUNKT, "long"), (red, PUNKT, "short"))
+        small, big = 5, 7
+    return sorted((float((x + bw / 2) / w), float((y + bh / 2) / h), side) for mask, shape, side in kinds
+                  for x, y, bw, bh, _ in cv2.connectedComponentsWithStats(cv2.morphologyEx(mask, cv2.MORPH_OPEN, shape))[2][1:]
+                  if small <= bw <= big and small <= bh <= big and x + bw / 2 < 0.93 * w)  # rechts davon ist die Preisskala
+
+
 def dashboard(img: np.ndarray) -> tuple[int, int, int, int] | None:
     """Tabelle von ForexLia unter ihrer gelben Kopfzeile: (links, oben, rechts, unten). Ihre Felder sind so groß und bunt wie Schilder."""
     mask = cv2.inRange(cv2.cvtColor(img, cv2.COLOR_BGR2HSV), (18, 170, 200), (30, 255, 255))
@@ -533,6 +557,16 @@ def read_charts(img: np.ndarray, charts: list[str], aliases: dict[str, list[str]
         if art == "pfeile" or art in SIGN_STYLES:
             arrows = (find_arrows(part) if art == "pfeile" else find_signs(part, art)) if shows_symbol(boxes, aliases[symbol]) else []
             sig = ChartSignal(symbol, arrows[-1][1], "pfeil", position=round(arrows[-1][0], 2), spot=(arrows[-1][0], None)) if arrows else None
+        elif art in ("dreiecke", "punkte"):
+            marks = find_marks(part, art) if prices or shows_symbol(boxes, aliases[symbol]) else []
+            sig = None
+            if marks and symbol == expected:
+                mx, my, side = marks[-1]
+                sig = ChartSignal(symbol, side, "pfeil", position=round(mx, 2), spot=(mx, my))
+                if art == "punkte" and prices and (scale := price_scale(boxes)):  # der Punkt steht auf der Höhe des Stop-Loss
+                    stop, now = scale[0] * my + scale[1], prices[symbol]
+                    if (stop < now) == (side == "long") and abs(stop - now) / now < 0.04:
+                        sig.sl = round(stop, 2)
         elif art == "bedingung":
             sign = condition_sign(boxes) if shows_symbol(boxes, aliases[symbol]) else None
             sig = ChartSignal(symbol, sign[1], "schild", position=round(sign[0], 2), spot=(sign[0], None)) if sign else None

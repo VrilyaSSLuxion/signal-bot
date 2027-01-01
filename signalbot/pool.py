@@ -17,11 +17,14 @@ from concurrent.futures import ThreadPoolExecutor
 import yaml
 
 from .common import ROOT
+from .titel import markets
 
 
 POOL_FILE = ROOT / "streams.yaml"
 MAX_NR = 99  # die Nummer steht zweistellig am Ende der Magic Number
 CHECK_SECONDS = 45  # so lange darf eine Prüfung bei langsamem Internet höchstens dauern
+WATCH = "https://www.youtube.com/watch?v="
+SHORT = {"BTCUSD": "BTC", "XAUUSD": "XAU", "ETHUSD": "ETH", "SOLUSD": "SOL", "XRPUSD": "XRP", "ADAUSD": "ADA", "DOGEUSD": "DOGE"}
 VIDEO_ID = re.compile(r"[\w-]{11}")
 
 
@@ -120,7 +123,14 @@ def live_videos(channel: str) -> list[tuple[str, str]]:
 
 def check(stream: dict, seconds: float = CHECK_SECONDS) -> dict:
     """status: online | offline | fehler. Bei Kanal-Links steht in video die aktuelle Video-ID."""
+    asked = stream["url"]
     try:
+        if (m := re.search(r"youtube\.com/(@[^/]+|channel/UC[\w-]{22})/live$", stream["url"])):  # Kanal: alle laufenden Streams ansehen
+            mine = {SHORT[c] for c in stream.get("charts", []) if c in SHORT}
+            found = [v for v, t in live_videos(m[1].removeprefix("channel/")) if not mine or not markets(t) or markets(t) & mine]
+            if not found:
+                return {**stream, "status": "offline", "video": None, "info": "Auf dem Kanal läuft gerade kein passender Livestream"}
+            stream = {**stream, "url": WATCH + (stream["video"] if stream.get("video") in found else min(found))}
         page = load_page(stream["url"], seconds)
     except (OSError, zlib.error) as e:
         return {**stream, "status": "fehler", "info": str(e)}
@@ -133,7 +143,7 @@ def check(stream: dict, seconds: float = CHECK_SECONDS) -> dict:
     owner = re.search(r'"ownerChannelName":"((?:[^"\\]|\\.)*)"', page)
     title = re.search(r"<title>(.*?)</title>", page, re.S)
     channel = re.search(r'"externalChannelId":"(UC[\w-]{22})"', page) or re.search(r'"channelId":"(UC[\w-]{22})"', page)
-    return {**stream, "status": "online" if live else "offline", "video": vid.group(1) if vid else None, "kanal_id": channel.group(1) if channel else None,
+    return {**stream, "url": asked, "status": "online" if live else "offline", "video": vid.group(1) if vid else None, "kanal_id": channel.group(1) if channel else None,
             "kanal": json.loads(f'"{owner.group(1)}"') if owner else stream.get("kanal", ""),
             "info": html.unescape(title.group(1)).removesuffix(" - YouTube").strip() if title else ""}
 

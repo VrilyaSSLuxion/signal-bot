@@ -1,5 +1,16 @@
 # Versionen
 
+## V4.5 (01.01.2027)
+- Historie: neuer Knopf „Gesamt“, alle Streams über die ganze Zeit mit Quote, Ergebnis, Schnitt je Trade und Profit-Faktor
+- Neue Spalte „Martingale“ bei den Trades, zum Beispiel „3 von 9“
+- Maus auf einer Kachel zeigt den ganzen Text, „Letztes Signal“ passt wieder hinein
+- „Streams bearbeiten“ lässt sich per Klick auf den Spaltentitel sortieren
+- Doppelklick auf den Strich: Die Spalte wird so breit wie ihr Inhalt, nicht wie der Titel
+- Neue Leser für kleine Dreiecke (Market Liberator) und Punkte (AutoFX, mit Stop-Loss)
+- Behoben: Kanal-Links wurden nie als live erkannt
+- Behoben: Kurse wie „48.961.98“ werden richtig als 48.961,98 gelesen
+- Neue Streams 67 bis 72, Market Liberator (67) handelt auf dem Demo-Konto mit
+
 ## V4.4 (01.01.2027)
 - Nur echte Livestreams: Der Bot fragt YouTube regelmäßig und direkt vor jedem Signal, ob der Stream wirklich live ist. Aufzeichnungen handelt er nicht
 - Wechselt ein Kanal den Livestream, findet der Bot den neuen Link selbst, wenn er eindeutig ist. Sonst kommt eine Meldung

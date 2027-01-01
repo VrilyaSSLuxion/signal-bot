@@ -1288,7 +1288,7 @@ class Bot:
             self._notify(f"Trade {d.direction} {coin(d.symbol)} nicht ausgeführt: {res['error']}")
             return res["error"]
         self._notify(f"DEMO-Trade {d.direction} {coin(d.symbol)}, {res['volume']} Lot{f' auf {len(res["teile"])} Ziele' if "teile" in res else ''}{f' (Martingale Leiter {ladder}, Stufe {step + 1})' if step or ladder > 1 else ''}, Magic {magic}, Streams: {', '.join(d.streams)}")
-        entry |= {"demo": True, "position": res["position"], "lot": res["volume"], "stufe": step, "leiter": ladder, "magic": magic, "entry": res["price"]}
+        entry |= {"demo": True, "position": res["position"], "lot": res["volume"], "stufe": step, "stufen": self._steps(), "leiter": ladder, "magic": magic, "entry": res["price"]}
         entry.pop("hinweis", None)
         self.trades["open"].append({**res, "symbol": d.symbol, "direction": d.direction, "arm": arm,
                                     "magic": magic, "stufe": step, "leiter": ladder, "streams": d.streams, "sl": sl, "tp": goals[0], "ts": time.time()})
@@ -1306,7 +1306,7 @@ class Bot:
             self._notify(f"{name} {d.direction} {coin(d.symbol)} nicht möglich: {res['error']}")
             return res["error"]
         self._notify(f"{name} {d.direction} {coin(d.symbol)} bei {fmt(price)}, {res['volume']} Lot, Streams: {', '.join(d.streams)}")
-        entry |= {"status": "wartet", "weg": way, "order": res["order"], "lot": res["volume"], "stufe": step, "leiter": ladder, "magic": magic}
+        entry |= {"status": "wartet", "weg": way, "order": res["order"], "lot": res["volume"], "stufe": step, "stufen": self._steps(), "leiter": ladder, "magic": magic}
         entry.pop("hinweis", None)
         self.trades["limit"].append({**res, "weg": way, "symbol": d.symbol, "direction": d.direction, "arm": arm, "magic": magic, "stufe": step, "leiter": ladder,
                                      "streams": d.streams, "sl": sl, "tp": goals[0], "ts": time.time()})
@@ -1425,6 +1425,11 @@ class Bot:
                 elif "wartet" in names and not in_hours(self.switches):
                     self._cancel_limit(t, "Handelszeit vorbei")
         self.trades["limit"] = waiting
+
+    def _steps(self) -> int:
+        """Größen je Martingale-Leiter, die normale mitgezählt. 0 = Martingale aus."""
+        m = self.switches["martingale"]
+        return m["stufen"] + 1 if m["an"] else 0
 
     def _trade_size(self, d: Decision, sl_distance: float) -> tuple[int, int, float | None, float]:
         """(Martingale-Leiter, Stufe, Lot oder None, Risiko-Anteil). Über der Verlustgrenze wird nur die Erhöhung gekürzt."""

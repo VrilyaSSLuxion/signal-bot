@@ -21,7 +21,7 @@ from .levels import LIMITS, TIMEFRAMES, clock, coin, fmt as price
 from .bild import Tabs, Zoom
 from .pool import POOL_FILE, all_streams, check, clean_url, next_nr, save_streams
 from .stil import AMBER, BAD, BG, BLUE, CARD, DIM, EDGE, FONT, GOLD, GREEN, HEAD, LINE, RED, TEXT, paint
-from .table import Table
+from .table import Hint, Table
 from .views import EA_TITLE, HISTORY, INFO_TITLE, MARKET_COLUMNS, NAMES, STREAM_COLUMNS, SYMBOLS, Views, ratio
 
 TRIGGERS = {"Jeder Stream einzeln": 1, **{f"Mindestens {n} Streams einig": n for n in range(2, 7)}}
@@ -128,8 +128,8 @@ class Panel(Views):
         for key, title in (("konto", "Demo-Konto"), ("heute", "Gewinn heute"), ("floating", "Floating"), ("trades", "Offene Trades"),
                            ("long", "Long / Short"), ("streams", "Livestreams"), ("netz", "Internet"), ("speicher", "Speicher ▸"), ("letzter", "Letzter Trade"),
                            ("signal", "Letztes Signal ▸")):
-            c = tk.Frame(tiles, bg=CARD, padx=11, pady=3, highlightthickness=2, highlightbackground=EDGE)
-            c.pack(side="left", fill="both", expand=True, padx=4)
+            c = tk.Frame(tiles, bg=CARD, padx=8, pady=3, highlightthickness=2, highlightbackground=EDGE)
+            c.pack(side="left", fill="both", expand=True, padx=3)
             self.tile_titles[key] = tk.Label(c, text=title, bg=CARD, fg=DIM, font=(FONT, 9))
             self.tile_titles[key].pack(anchor="w")
             row = tk.Frame(c, bg=CARD)
@@ -139,6 +139,8 @@ class Panel(Views):
             if key == "long":  # Long grün und Short rot, deshalb zwei Felder
                 self.short_label = tk.Label(row, bg=CARD, fg=RED, font=(FONT, 12, "bold"))
                 self.short_label.pack(side="left", padx=(8, 0))
+            Hint((c, self.tile_titles[key], row, self.tiles[key], *([self.short_label] if key == "long" else [])), lambda k=key: self._tile_text(k))
+        self.last_signal_text = ""
         self.tiles["signal"].config(cursor="hand2")
         self.tiles["signal"].bind("<Button-1>", lambda _: self.view_last_signal())
         self.tiles["speicher"].config(cursor="hand2")
@@ -304,8 +306,9 @@ class Panel(Views):
         form.pack(side="right", fill="y", padx=(12, 0))
         self.pool_tree = t = ttk.Treeview(page, columns=[c for c, *_ in cols], show="headings", height=5)
         for c, title, width in cols:
-            t.heading(c, text=title, anchor="w")
+            t.heading(c, text=title, anchor="w", command=lambda c=c: self.sort_pool(c))
             t.column(c, width=width, minwidth=30, anchor="w")
+        self.pool_titles, self.pool_sort = {c: title for c, title, _ in cols}, ("name", False)
         bar = ttk.Scrollbar(page, orient="vertical", command=t.yview)
         t.configure(yscrollcommand=bar.set)
         t.tag_configure("aus", foreground=DIM)
@@ -356,11 +359,31 @@ class Panel(Views):
     def note(self, text: str, color: str = DIM) -> None:
         self.f_note.config(text=text, fg=color)
 
+    def _tile_text(self, key: str) -> str:
+        """Ganzer Inhalt einer Kachel für den Hinweis unter der Maus."""
+        text = self.tiles[key]["text"] + (f"  {self.short_label['text']}" if key == "long" else "")
+        if key == "signal" and self.last_signal_text:
+            text = self.last_signal_text
+        return f"{self.tile_titles[key]['text'].removesuffix(' ▸')}\n{text}"
+
+    def sort_pool(self, col: str) -> None:
+        """Klick auf einen Spaltentitel: aufsteigend, absteigend, wieder nach Namen."""
+        old, down = self.pool_sort
+        self.pool_sort = (col, False) if col != old else (col, True) if not down else ("name", False)
+        self.fill_pool(self.edit_nr)
+
     def fill_pool(self, select: int | None = None) -> None:
         self.pool_tree.delete(*self.pool_tree.get_children())
         streams = all_streams()
-        order = {"ea": 1, "info": 2}
-        for x in sorted(streams, key=lambda x: (order.get(x.get("kategorie"), 0), x["name"].lower())):
+        order, (col, down) = {"ea": 1, "info": 2}, self.pool_sort
+        value = {"nr": lambda x: x["nr"], "an": lambda x: not x.get("aktiv", True), "markt": lambda x: "+".join(coin(c) for c in x["charts"]), "url": lambda x: x["url"],
+                 "tf": lambda x: TIMEFRAMES.index(x["timeframe"]) if x["timeframe"] in TIMEFRAMES else 99, "name": lambda x: x["name"].lower()}[col]
+        streams.sort(key=lambda x: x["name"].lower())
+        streams.sort(key=value, reverse=down)
+        streams.sort(key=lambda x: order.get(x.get("kategorie"), 0))  # die Gruppen bleiben zusammen
+        for c, title in self.pool_titles.items():
+            self.pool_tree.heading(c, text=title + ((" ▼" if down else " ▲") if c == col else ""))
+        for x in streams:
             if (kind := x.get("kategorie")) in order and not self.pool_tree.exists("kopf" + kind):
                 self.pool_tree.insert("", "end", iid="kopf" + kind, tags=("kopf",), values=("", "", EA_TITLE if kind == "ea" else INFO_TITLE, "", "", ""))
             on = x.get("aktiv", True)
@@ -1021,7 +1044,7 @@ class Panel(Views):
         streams = d.get("streams", {}) if active else {}
         read = sum(any("richtung" in c for c in x.get("charts", {}).values()) for x in streams.values())
         waiting = sum(x["stand"].startswith("wartet") for x in streams.values())
-        self.tiles["streams"].config(text=f"{len(streams) - waiting} offen, {read} von {len(streams)} gelesen" if streams else "–")
+        self.tiles["streams"].config(text=f"{len(streams) - waiting} offen, {read}/{len(streams)} gelesen" if streams else "–")
         for x in d.get("signale", []):
             if x["ts"] > self.last_signal:
                 self.last_signal = x["ts"]
@@ -1029,9 +1052,13 @@ class Panel(Views):
                     self.show_signal(x)
         last = (d.get("signale") or [d.get("letzte_abstimmung")])[-1]
         self.tiles["signal"].config(
-            text=f"{'▲ LONG' if last['richtung'] == 'long' else '▼ SHORT'} {coin(last['symbol'])} "
+            text=f"{'▲' if last['richtung'] == 'long' else '▼'} {coin(last['symbol'])} "
                  f"{time.strftime('%H:%M', time.localtime(last['ts']))}" if last else "noch keins",
             fg=(GREEN if last["richtung"] == "long" else RED) if last else TEXT)
+        self.last_signal_text = "" if not last else "\n".join(x for x in (
+            f"{'LONG' if last['richtung'] == 'long' else 'SHORT'} {coin(last['symbol'])}, {time.strftime('%d.%m. %H:%M', time.localtime(last['ts']))}",
+            "   ".join(f"{t} {price(last[k])}" for k, t in (("entry", "Einstieg"), ("preis", "Einstieg"), ("sl", "Stop-Loss"), ("tp", "Take-Profit")) if last.get(k)),
+            f"Stream {last['nr']} {last['stream']}" if last.get("stream") else ", ".join(last.get("streams", [])), last.get("ergebnis", ""), "Anklicken öffnet das Signal") if x)
 
         chosen = [x for x, v in self.markets.items() if v.get()]
         first = "BTCUSD" if "BTCUSD" in chosen or not chosen else chosen[0]

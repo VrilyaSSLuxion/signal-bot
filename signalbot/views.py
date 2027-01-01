@@ -32,9 +32,17 @@ STREAM_COLUMNS = (("nr", "Nr.", 45, 0), ("ok", "", 30, 0), ("name", "Stream", 22
 MARKET_COLUMNS = (("markt", "Markt", 130, 0), ("balken", "Long / Short", 260, 4), ("up", "Long", 55, 0), ("down", "Short", 55, 0),
                   ("offen", "Offen", 55, 0), ("lot", "Lot offen", 75, 0), ("floating", "Floating", 95, 1), ("heute", "Heute", 95, 1),
                   ("n", "Trades heute", 95, 0), ("gesamt", "Insgesamt", 95, 1), ("letzter", "Letzter Trade", 170, 1))
-HISTORY = (("id", "Nr.", 45, 0), ("auf", "Auf", 92, 0), ("signal", "Signal", 75, 0), ("markt", "Markt", 82, 0), ("entry", "Einstieg", 85, 1),
-           ("sl", "Stop-Loss", 85, 1), ("tp", "Take-Profit", 85, 1), ("crv", "Risk-Reward", 92, 0), ("stream", "Stream", 140, 2),
-           ("art", "Art", 130, 1), ("status", "Ergebnis", 205, 5), ("zu", "Zu", 95, 0), ("bild", "Screenshot", 82, 0), ("sehen", "Ansehen", 70, 0), ("mt5", "In MT5", 86, 0))
+HISTORY = (("id", "Nr.", 42, 0), ("auf", "Auf", 92, 0), ("signal", "Signal", 75, 0), ("markt", "Markt", 82, 0), ("entry", "Einstieg", 85, 1),
+           ("sl", "Stop-Loss", 85, 1), ("tp", "Take-Profit", 85, 1), ("crv", "Risk-Reward", 78, 0), ("stream", "Stream", 128, 2),
+           ("art", "Art", 108, 1), ("mart", "Martingale", 76, 0), ("status", "Ergebnis", 190, 5), ("zu", "Zu", 95, 0), ("bild", "Screenshot", 72, 0), ("sehen", "Ansehen", 70, 0), ("mt5", "In MT5", 86, 0))
+
+
+def martingale(e: dict) -> tuple:
+    """Zelle für die Martingale-Stufe: „3 von 9“. Ältere Trades kennen nur ihre Stufe, nicht die Höchstzahl."""
+    if not (e["demo"] or e["status"] == "wartet") or not (e.get("stufen") or e.get("stufe")):
+        return "–", DIM, None
+    step = e.get("stufe", 0) + 1
+    return f"{step} von {max(step, e['stufen'])}" if e.get("stufen") else f"Stufe {step}", AMBER if step > 1 else DIM, step
 
 
 def is_today(ts: float | None) -> bool:
@@ -672,7 +680,7 @@ class Views:
         tabs.add(page, text="Historie")
         bar = self._bar(page)
         self.span, self.period, self.detail = "tag", None, "streams"
-        self.span_buttons = self._choices(bar, {"tag": "Tage", "woche": "Wochen", "monat": "Monate"}, self.choose_span)
+        self.span_buttons = self._choices(bar, {"tag": "Tage", "woche": "Wochen", "monat": "Monate", "gesamt": "Gesamt"}, self.choose_span)
         self.period_note = tk.Label(bar, bg=CARD, fg=DIM, font=(FONT, 9))
         self.period_note.pack(side="left", padx=8)
         self.detail_buttons = self._choices(bar, {"streams": "Nach Stream", "trades": "Einzelne Trades"}, self.choose_detail, "right")
@@ -681,12 +689,13 @@ class Views:
                                     ("bester", "Bester Stream", 150, 2)], on_click=lambda i, _: self.choose_period(i), row_height=24,
                              bold=("zeit", "gesamt"))
         self.by_stream = Table(page, name="je_stream", columns=[("nr", "Nr.", 45, 0), ("name", "Stream", 210, 3), ("n", "Trades", 60, 0), ("gut", "Gewonnen", 80, 0),
-                                      ("schlecht", "Verloren", 75, 0), ("quote", "Quote", 60, 0), ("gesamt", "Ergebnis", 95, 1)],
+                                      ("schlecht", "Verloren", 75, 0), ("quote", "Quote", 60, 0), ("gesamt", "Ergebnis", 95, 1), ("schnitt", "Je Trade", 80, 0),
+                                      ("faktor", "Profit-Faktor", 95, 0), ("seit", "Seit", 70, 0)],
                                sort=("gesamt", True), row_height=24, bold=("name", "gesamt"))
         self.by_trade = Table(page, name="je_trade", columns=[("zu", "Geschlossen", 100, 0), ("nr", "Nr.", 45, 0), ("name", "Stream", 180, 3), ("markt", "Markt", 82, 0),
                                      ("signal", "Signal", 75, 0), ("lot", "Lot", 60, 0), ("grund", "Ende", 110, 0), ("gesamt", "Ergebnis", 95, 1)],
                               row_height=24, bold=("name", "gesamt"))
-        self.periods.pack(side="left", fill="both", expand=True)
+        self.history_layout = None
 
     def choose_span(self, span: str) -> None:
         self.span, self.period = span, None
@@ -706,11 +715,20 @@ class Views:
         return {"n": (str(r["n"]), TEXT, r["n"]), "gut": (str(r["gut"]), GREEN, r["gut"]), "schlecht": (str(r["schlecht"]), RED, r["schlecht"]),
                 "quote": (f"{r['quote']:.0f} %", TEXT, r["quote"]) if r["n"] else ("–", DIM, None), "gesamt": money(r["summe"])}
 
+    @staticmethod
+    def _quality_cells(xs: list[dict]) -> dict:
+        """Schnitt je Trade und Profit-Faktor (Gewinne geteilt durch Verluste, über 1 = im Plus)."""
+        won, lost, first = sum(x["pnl"] for x in xs if x["pnl"] > 0), -sum(x["pnl"] for x in xs if x["pnl"] < 0), min(x["closed_ts"] for x in xs)
+        factor = won / lost if lost else None
+        return {"schnitt": money((won - lost) / len(xs)), "seit": (time.strftime("%d.%m.", time.localtime(first)), DIM, first),
+                "faktor": (f"{factor:.2f}", GREEN if factor > 1 else RED, factor) if factor is not None else ("nur Gewinne" if won else "–", DIM, None)}
+
     def show_profit(self) -> None:
         """Links ein Zeitraum je Zeile, rechts die Streams oder Trades des angeklickten Zeitraums."""
         done = [x for x in self.trades.get("closed", []) if self.market in (None, x["symbol"])]
-        everything = stats.by_period(self.trades.get("closed", []), self.span)
-        groups = stats.by_period(done, self.span)
+        whole = self.span == "gesamt"  # alles zusammen: links gibt es dann nichts auszuwählen
+        everything = {} if whole else stats.by_period(self.trades.get("closed", []), self.span)
+        groups = {} if whole else stats.by_period(done, self.span)
         rows, balance = [], read_json(STATUS_FILE, {}).get("konto", {}).get("guthaben", 0)
         for key in sorted(everything, reverse=True):
             balance -= sum(x["pnl"] for x in everything[key])  # Kontostand davor, soweit er vom Bot kommt
@@ -728,15 +746,24 @@ class Views:
         self.periods.set_rows(rows)
         chosen = groups.get(self.period, []) if self.period else done
         name = stats.period_name(self.period, self.span) if self.period else "alle Tage zusammen (Zeitraum anklicken)"
-        self.period_note.config(text=f"Rechts: {name}" + (f", nur {NAMES[self.market]}" if self.market else ""))
+        first = min((x["closed_ts"] for x in done), default=None)
+        since = f"Alle echten Demo-Trades seit {time.strftime('%d.%m.%Y', time.localtime(first))}" if first else "Noch keine Trades"
+        self.period_note.config(text=(since if whole else f"Rechts: {name}") + (f", nur {NAMES[self.market]}" if self.market else ""))
         self._mark(self.span_buttons, self.span)
         self._mark(self.detail_buttons, self.detail)
-        shown, hidden = (self.by_stream, self.by_trade) if self.detail == "streams" else (self.by_trade, self.by_stream)
-        hidden.pack_forget()
-        shown.pack(side="left", fill="both", expand=True, padx=(8, 0))
+        if self.history_layout != (layout := (whole, self.detail)):
+            self.history_layout = layout
+            for table in (self.periods, self.by_stream, self.by_trade):
+                table.pack_forget()
+            if not whole:
+                self.periods.pack(side="left", fill="both", expand=True)
+            (self.by_stream if self.detail == "streams" else self.by_trade).pack(side="left", fill="both", expand=True, padx=(0 if whole else 8, 0))
         numbers = {x["name"]: x["nr"] for x in all_streams()}
-        self.by_stream.set_rows([{"id": n, "z": self._sum_cells(xs) | {"nr": (str(numbers.get(n) or "–"), TEXT, numbers.get(n)), "name": (n, TEXT)}}
-                                 for n, xs in stats.by_stream(chosen).items()])
+        rows = [{"id": n, "z": self._sum_cells(xs) | self._quality_cells(xs) | {"nr": (str(numbers.get(n) or "–"), TEXT, numbers.get(n)), "name": (n, TEXT)}}
+                for n, xs in stats.by_stream(chosen).items()]
+        if chosen:
+            rows.append({"id": "summe", "summe": True, "z": self._sum_cells(chosen) | self._quality_cells(chosen) | {"nr": ("", TEXT), "name": ("Alle Streams", TEXT)}})
+        self.by_stream.set_rows(rows)
         ends = {e.get("position"): e["status"] for e in self.trades.get("verlauf", []) if e.get("position")}
         self.by_trade.set_rows([self._closed_row(x, numbers, ends) for x in sorted(chosen, key=lambda x: -x["closed_ts"])[:500]])
         self.show_times()
@@ -871,7 +898,7 @@ class Views:
             mark = "nach 24 Stunden beendet" if e["status"] == "abgelaufen" else e["status"]
             result = (f"nur Papier: {mark} {r}{reason}", PAPER_GOOD if e.get("R", 0) > 0 else PAPER_BAD if e.get("R", 0) < 0 else DIM, e.get("R", 0) if measured else None)
         if e["demo"]:
-            kind = f"Echter Demo-Trade, {e['lot']:g} Lot" + (f", {order}" if e.get("order") else "") + (", von Hand" if e.get("hand") else "") + (f", Leiter {e['leiter']}" if e.get("leiter", 1) > 1 else "") + (f", Stufe {e['stufe'] + 1}" if e.get("stufe") or e.get("leiter", 1) > 1 else "")
+            kind = f"Echter Demo-Trade, {e['lot']:g} Lot" + (f", {order}" if e.get("order") else "") + (", von Hand" if e.get("hand") else "") + (f", Leiter {e['leiter']}" if e.get("leiter", 1) > 1 else "")
         elif e["status"] == "wartet":
             kind = f"{order} {e['lot']:g} Lot"
         else:
@@ -885,6 +912,6 @@ class Views:
             "signal": ("▲ Long" if long_ else "▼ Short", GREEN if long_ else RED), "markt": (coin(e["symbol"]), TEXT),
             "entry": (price(e["entry"]), TEXT, e["entry"]), "sl": (price(e["sl"]), RED, e["sl"]), "tp": (price(e["tp"]), GREEN, e["tp"]),
             "crv": (ratio(e["entry"], e["sl"], e["tp"]), TEXT, reward),
-            "stream": (f"{'+'.join(map(str, e['nr']))}  {' + '.join(e['streams'])}", TEXT, e["nr"][0] if e["nr"] else 0), "art": (kind, GOLD if e["demo"] else DIM),
+            "stream": (f"{'+'.join(map(str, e['nr']))}  {' + '.join(e['streams'])}", TEXT, e["nr"][0] if e["nr"] else 0), "art": (kind, GOLD if e["demo"] else DIM), "mart": martingale(e),
             "status": result, "zu": (clock(e.get("ende")), DIM, e.get("ende")), "bild": ("zeigen", BLUE) if e.get("bild") else ("–", DIM), "sehen": ("ansehen", BLUE),
             "mt5": ("✔ drin", GREEN) if e["demo"] else (f"✔ {order}", GREEN) if e["status"] == "wartet" else ("übertragen", BLUE)}}
