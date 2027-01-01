@@ -1,5 +1,8 @@
 # Versionen
 
+## V4.6 (01.01.2027)
+- Jede Meldung rechts unten hat ein ✕ zum Wegklicken, die übrigen rücken nach
+
 ## V4.5 (01.01.2027)
 - Historie: neuer Knopf „Gesamt“, alle Streams über die ganze Zeit mit Quote, Ergebnis, Schnitt je Trade und Profit-Faktor
 - Neue Spalte „Martingale“ bei den Trades, zum Beispiel „3 von 9“

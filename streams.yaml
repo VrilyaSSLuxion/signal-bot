@@ -596,7 +596,7 @@ streams:
   handeln: false
 - nr: 64
   name: RAW Crypto BTC 15m
-  url: https://www.youtube.com/watch?v=bYmiWBMBEro
+  url: https://www.youtube.com/watch?v=yOyGdJn1O5s
   charts: [BTCUSD]
   timeframe: M15
   betreiber: raw crypto

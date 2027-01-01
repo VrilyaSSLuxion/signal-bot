@@ -947,7 +947,14 @@ class Panel(Views):
         w.overrideredirect(True)
         w.attributes("-topmost", True)
         w.configure(bg=color)
-        tk.Label(w, text=text, bg=color, fg="white", font=(FONT, 11), wraplength=360, justify="left", padx=16, pady=10).pack(anchor="w")
+        top = tk.Frame(w, bg=color)
+        top.pack(fill="x")
+        x = w.cross = tk.Label(top, text="✕", bg=color, fg="#d9cfe0", font=(FONT, 12, "bold"), padx=11, pady=7, cursor="hand2")
+        x.pack(side="right", anchor="n")
+        x.bind("<Enter>", lambda e: x.config(fg="white", bg=RED))
+        x.bind("<Leave>", lambda e: x.config(fg="#d9cfe0", bg=color))
+        x.bind("<Button-1>", lambda e: w.destroy())
+        tk.Label(top, text=text, bg=color, fg="white", font=(FONT, 11), wraplength=360, justify="left", padx=16, pady=10).pack(side="left", anchor="w")
         if nr:
             row = tk.Frame(w, bg=color)
             row.pack(anchor="w", padx=12, pady=(0, 10))
@@ -956,12 +963,19 @@ class Panel(Views):
                 b = self._button(row, title, lambda c=cmd: (c(), w.destroy()), HEAD)
                 b.config(font=(FONT, 9, "bold"), padx=10, pady=3)
                 b.pack(side="left", padx=4)
-        w.update_idletasks()
-        used = sum(p.winfo_height() + 8 for p in self.popups)
-        w.geometry(f"+{w.winfo_screenwidth() - w.winfo_reqwidth() - 20}+"
-                   f"{w.winfo_screenheight() - w.winfo_reqheight() - 130 - used}")
         self.popups.append(w)
+        w.bind("<Destroy>", lambda e: e.widget is w and self.root.after_idle(self._stack_popups))
+        self._stack_popups()
         w.after(30000 if nr else 20000, w.destroy)
+
+    def _stack_popups(self) -> None:
+        """Hinweise rechts unten lückenlos übereinander, auch nachdem einer weggeklickt wurde."""
+        self.popups = [p for p in self.popups if p.winfo_exists()]
+        used = 0
+        for p in self.popups:
+            p.update_idletasks()
+            p.geometry(f"+{p.winfo_screenwidth() - p.winfo_reqwidth() - 20}+{p.winfo_screenheight() - p.winfo_reqheight() - 130 - used}")
+            used += p.winfo_reqheight() + 8
 
     def choose_kind(self, kind: str | None) -> None:
         self.kind = kind

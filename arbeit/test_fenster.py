@@ -133,10 +133,11 @@ hw = x.popups[0].winfo_id()
 b = StreamBrowser.__new__(StreamBrowser)
 b.windows = {"p": win32gui.GetParent(hw) or hw}
 cv2.imwrite("arbeit/diag/f_meldung.png", b.window_image("p"))
-buttons = [w for f in x.popups[0].winfo_children() for w in f.winfo_children()]
+hinweis = x.popups[0]
+buttons = [w for f in x.popups[0].winfo_children() for w in f.winfo_children() if w.winfo_class() == "Button"]
 buttons[0].invoke()
 wait(2)
-assert x.big.winfo_exists() and x.big_nr == 1 and not x.popups[0].winfo_exists()
+assert x.big.winfo_exists() and x.big_nr == 1 and not hinweis.winfo_exists()
 print("Mini-Ansicht:", x.big.title(), x.big.geometry())
 x.big.destroy()
 # Gespeicherte Einstellungen enthalten alles Alte unverändert
