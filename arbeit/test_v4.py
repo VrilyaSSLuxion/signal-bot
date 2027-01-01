@@ -80,7 +80,7 @@ b.browser = N(open=lambda k, v: did.append(('auf', v)), close=lambda k: did.appe
 M.SHARP_FILE.write_text(json.dumps({'ts': clock[0], 'nr': 18, 'bild': '../x.jpg'})); b._sharp_picture(); assert not did
 M.SHARP_FILE.write_text(json.dumps({'ts': clock[0], 'nr': 18, 'bild': 'x_18.jpg'}))
 for _ in range(12): b._sharp_picture(); clock[0] += 5
-assert did == [('auf', 'abcdefghijk'), '1080P', 'groß', 'klein', '720P', 'zu'] and (tmp / 'x_18_scharf.jpg').exists() and b.sharp_state['stand'] == 'fertig' and b.sharp_job is None, did
+assert did == [('auf', 'abcdefghijk'), 'klein', '1080P', 'groß', 'klein', '720P', 'zu'] and (tmp / 'x_18_scharf.jpg').exists() and b.sharp_state['stand'] == 'fertig' and b.sharp_job is None, did
 M.time.time = real_time; M.all_streams = lambda: []; print('Scharfes Bild ok')
 # --- Kursausgleich: mit und ohne auf Papier
 b.trades['vergleich'] = []; b._compare('BTCUSD', 'long', 'A', 99.1, 101.1, -.9, 0 + time.time())

@@ -772,9 +772,11 @@ class Bot:
             return
         text = ""
         if not self.browser.alive(key) or now - job["start"] > 120:
-            text = "Ging nicht: Werbung, oder der Stream läuft gerade nicht. Bitte später noch einmal."
+            text = "Ging nicht: Werbung, kein 1080p, oder der Stream läuft gerade nicht. Bitte später noch einmal."
         elif job["stufe"] == 0:
             job["next"] = now + 6
+            self.browser.shrink(key)  # die Klicks ins Menü passen nur zur üblichen Fenstergröße
+            time.sleep(0.7)
             if self.browser.set_quality(key, "1080P"):
                 self.browser.grow(key)
                 job |= {"stufe": 1, "next": now + 10}
