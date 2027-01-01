@@ -1,5 +1,9 @@
 # Versionen
 
+## V4.3 (01.01.2027)
+- Behoben: Falsch gelesene Ziffern (zum Beispiel 45.803 statt 48.803). Der Bot vergleicht jede Zahl mit der Preisskala im Chart, berichtigt sie oder liest noch einmal
+- Dadurch keine doppelten Signale mehr aus demselben Schild
+
 ## V4.2 (01.01.2027)
 - Spaltenbreite in allen Tabellen mit der Maus ziehen, Doppelklick auf den Strich passt sie an. Die Breiten bleiben gespeichert
 - Gekürzter Text erscheint ganz, wenn die Maus darauf bleibt

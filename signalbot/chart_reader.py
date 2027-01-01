@@ -340,9 +340,66 @@ def find_signs(img: np.ndarray, style: str = "farbschild") -> list[tuple[float, 
                   if x < 0.93 * w and sum(abs(x - a) < 8 for a, _ in found) < 3)  # rechts davon ist die Preisskala
 
 
+def price_scale(boxes) -> tuple[float, float] | None:
+    """Preisskala am rechten Rand: (Steigung, Anfang), Preis = Steigung * Höhe + Anfang. None, wenn sie nicht sicher lesbar ist."""
+    marks = [(y, v) for t, conf, x, y in boxes if conf >= 0.6 and x > 0.85 and re.fullmatch(r"[\d.,]{3,}", t.strip()) and (v := to_float(t.strip()))]
+    best: list = []
+    for i, (y1, v1) in enumerate(marks):
+        for y2, v2 in marks[i + 1:]:
+            if abs(y2 - y1) < 0.1 or (k := (v2 - v1) / (y2 - y1)) >= 0:  # oben steht immer der höhere Preis
+                continue
+            fits = [(y, v) for y, v in marks if abs(v - v1 - k * (y - y1)) < 0.006 * -k]
+            if len(fits) > len(best):
+                best = fits
+    if len(best) < 5 or len(best) < 0.6 * len(marks):
+        return None
+    k, start = np.polyfit([y for y, _ in best], [v for _, v in best], 1)
+    return float(k), float(start)
+
+
+def check_digits(boxes) -> tuple[list, bool]:
+    """Falsch gelesene Ziffern finden: Ein Schild im Chart steht auf der Höhe seines Preises.
+
+    Passt genau eine andere Ziffer, wird sie eingesetzt. Sonst fällt die Zahl weg, und True heißt: Einstieg oder SL unklar.
+    Mindestens ein anderes Schild muss zur Skala passen, zum Weglassen zwei, denn Zahlen in einer Tabelle stehen irgendwo."""
+    found = []  # (Nummer, Treffer, wichtig)
+    for n, (t, conf, *_) in enumerate(boxes):
+        for rx, main in ((ENTRY_RE, True), (SL_RE, True), (TP_RE, False), *((r, False) for r in TP_MORE)):
+            if conf >= 0.6 and (m := rx.search(t)) and to_float(m[1]):
+                found.append((n, m, main))
+                break
+    if len(found) < 2 or not (scale := price_scale(boxes)):
+        return boxes, False
+    k, start = scale
+
+    def fits(raw, n):
+        v, cut = to_float(raw), re.search(r"\.(\d+)$", raw)
+        rounding = 0.55 * 10 ** -len(cut[1]) if cut else 0.55  # „0.0465“ kann auch 0,04645 sein
+        return v is not None and abs(v - (k * boxes[n][3] + start)) < 0.015 * -k + rounding
+    wrong = [f for f in found if not fits(f[1][1], f[0])]
+    sure = len(found) - len(wrong)
+    if not wrong or not sure:
+        return boxes, False
+    out, unclear = list(boxes), False
+    for n, m, main in wrong:
+        raw = m[1]
+        if sure < 2 and k + start <= to_float(raw) <= start:
+            continue  # nur ein Schild passt, vielleicht zufällig: dann nur Zahlen berichtigen, die gar nicht im Bild liegen können
+        options = {s for i, c in enumerate(raw) if c.isdigit() for d in "0123456789" if d != c and fits(s := raw[:i] + d + raw[i + 1:], n)}
+        t, *rest = boxes[n]
+        if len(options) == 1:
+            out[n] = (t[:m.start(1)] + options.pop() + t[m.end(1):], *rest)
+        elif sure >= 2:
+            out[n], unclear = ("", *rest), unclear or main
+    return out, unclear
+
+
 def interpret(boxes, symbol: str, aliases: list[str], art: str | None = None, sure: bool = False) -> ChartSignal | None:
     if not sure and not shows_symbol(boxes, aliases):
         return None
+    boxes, unclear_level = check_digits(boxes)
+    if unclear_level:
+        return None  # beim nächsten Bild noch einmal
     all_boxes, boxes = boxes, [b for b in boxes if b[1] >= 0.6]
 
     text = " ".join(t for t, *_ in boxes)
@@ -482,6 +539,11 @@ def read_charts(img: np.ndarray, charts: list[str], aliases: dict[str, list[str]
             levels = [v for v in (sig.entry, sig.sl, sig.tp) if v]
             if prices and any(abs(v - prices[symbol]) / prices[symbol] > 0.1 for v in levels):
                 sig, reason = None, "Werte passen nicht zum Kurs"
+            elif prices and sig.kind == "level" and tf in ("M1", "M3", "M5"):  # so kurz und trotzdem so weit weg: verlesene Ziffer
+                far = [v for v in (sig.entry, sig.sl, sig.tp) if v and abs(v - prices[symbol]) / prices[symbol] > 0.04]
+                sig.tps = [v for v in sig.tps if abs(v - prices[symbol]) / prices[symbol] <= 0.06]
+                if far:
+                    sig, reason = None, "Zahl unklar, wird noch einmal gelesen"
         else:
             reason = "kein Signal im Chart"
         if out.get(symbol) and sig and out[symbol].direction != sig.direction:
