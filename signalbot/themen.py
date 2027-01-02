@@ -178,11 +178,11 @@ TOPICS = (
     # ---------- Tabellen ----------
     Topic("maerkte", "Bereiche", "Märkte",
           "Je Markt eine Zeile: Wie viele Streams sagen Long, wie viele Short, und was hat der Bot dort heute und insgesamt verdient.\n\n"
-          "Ein Klick auf einen Markt zeigt überall nur noch diesen Markt.",
+          "Ein Klick auf einen Markt zeigt überall nur noch diesen Markt. Ein Klick auf „Krypto“ oder „Forex“ (Gold und Silber) zeigt die ganze Gruppe, „Gesamt“ wieder alles.",
           tab="maerkte", find=part("maerkte")),
     Topic("streams", "Bereiche", "Livestreams",
           "Alle Streams mit ihrem letzten Signal. „Live“ sagt, ob das Bild wirklich live ist. „Ansehen“ zeigt den Stream, „laden“ öffnet ihn neu. "
-          "Ein Rechtsklick öffnet ein Menü, dort geht auch YouTube. In der Gruppe „Live-Trading“ handeln Menschen, keine Programme.\n\nDie alten Signale im Chart zählen nicht, gehandelt werden nur neue.",
+          "Ein Rechtsklick öffnet ein Menü, dort geht auch YouTube. In der Gruppe „Live-Trading“ handeln Menschen, keine Programme. Die Knöpfe oben filtern: alle, nur Krypto, nur Forex (Gold und Silber) oder ein einzelner Markt.\n\nDie alten Signale im Chart zählen nicht, gehandelt werden nur neue.",
           tab="streams", find=part("streams"), short=True),
     Topic("bereiche", "Bereiche", "Auf, zu und groß",
           "Jeder Bereich klappt mit einem Klick auf seinen Namen auf und zu. „groß“ rechts zeigt ihn allein über das ganze Fenster, „zurück“ stellt alles wieder her.",
@@ -308,11 +308,12 @@ TOPICS = (
           tab=V, find=whole(V)),
     Topic("auswertung", "Weitere Reiter", "Auswertung je Stream",
           "Welcher Stream bringt etwas? Quote, die letzten 5 Tage und das Ergebnis insgesamt.\n\n"
-          "„Handeln“ anklicken: Der Stream läuft nur noch auf Papier. „Beobachten“ anklicken: Er wird gar nicht mehr geöffnet. Noch ein Klick schaltet wieder ein.",
+          "„Handeln“ AUS = nur auf Papier: Der Bot liest den Stream weiter und rechnet mit, was passiert wäre, macht aber keinen Trade. „Beobachten“ AUS: Der Bot öffnet ihn gar nicht mehr. Ein Klick schaltet um.",
           tab=R, find=whole(R), short=True),
     # ---------- Trades ----------
     Topic("trades", "Trades und Ergebnisse", "Trades und Signale",
           "Jedes Signal mit Einstieg, Stop-Loss, Take-Profit und Ergebnis. Goldene Zeile: echter Demo-Trade. „nur Papier“: Der Bot hat nur mitgerechnet, es war kein Geld im Spiel.\n\n"
+          "„Lot“ ist die Größe des Trades. „0.88 von 1.33“ heißt: Mit 1.33 Lot gestartet, ein Teil ist beim Ziel schon verkauft, 0.88 laufen noch.\n\n"
           "„zeigen“ öffnet das Bild vom Signal. Mit „übertragen“ schickst du es selbst nach MetaTrader, zum Marktpreis oder als Limit-Order. Die Werte kannst du vorher ändern. Rechts daneben siehst du den Kurs von jetzt und einen kleinen Live-Chart.",
           tab=T, find=whole(T), short=True),
     Topic("einzel", "Trades und Ergebnisse", "Einzelne Streams",

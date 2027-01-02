@@ -1,5 +1,10 @@
 # Versionen
 
+## V5.2 (02.01.2027)
+- Neue Spalte „Lot“ bei Trades und Signalen. Ist ein Teil beim Ziel schon zu, steht da zum Beispiel „0.88 von 1.33“
+- Knöpfe bei den Livestreams geordnet: Alle, Krypto mit seinen Coins, Forex mit XAG (Silber) und XAU (Gold). „Krypto“ und „Forex“ filtern die ganze Gruppe
+- Tabelle „Märkte“ in derselben Ordnung, mit einer Summe für Krypto und für Forex
+
 ## V5.1.1 (02.01.2027)
 - Neuer Stream Nr. 77: TradeVector Labs „BTC Whale Watch“ mit Einstieg, Stop-Loss und drei Zielen
 - Steht in der Tafel „Closed at stop“, gilt das alte Signal nicht mehr

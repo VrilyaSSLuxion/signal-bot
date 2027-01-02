@@ -1,4 +1,4 @@
-# Signal-Bot V5.1.1: Bedienung
+# Signal-Bot V5.2: Bedienung
 
 Der Bot öffnet mehrere YouTube-Signal-Streams, liest die Signale aus den Charts, stimmt sie ab und
 verfolgt sie auf Papier. Orders gibt er nur, wenn du es einschaltest, und nur auf einem Demo-Konto.
@@ -58,6 +58,9 @@ Keine Anlageberatung. Die alte Fassung mit Konzept liegt in `alt/`.
 - **Gruppe „Live-Trading“:** Streams, in denen ein Mensch handelt. Neue Streams dieser Art stehen erst auf „nur Papier“, einschalten unter „Einzelne Streams“.
 - **Silber (XAG):** in den Einstellungen bei „Märkte“ ankreuzen, dann wird es gelesen und gehandelt.
 - **Welches Netz?** Die Kachel „Internet“ nennt das verbundene Netz, zum Beispiel Hausnetz oder Handy. Unter „Zeiten und Internet“ steht, wie schnell jedes Netz zuletzt war.
+- **Spalte „Lot“:** Größe des Trades. „0.88 von 1.33“ heißt: mit 1.33 Lot gestartet, ein Teil ist beim Ziel schon zu, 0.88 laufen noch.
+- **Krypto und Forex:** Die Knöpfe bei „Livestreams“ zeigen alle Märkte, nur Krypto, nur Forex (Gold und Silber) oder einen einzelnen Markt. Der Filter gilt auch für Trades, Historie und die Kacheln.
+- **Nur Papier oder aus?** Reiter „Auswertung“. „Handeln“ AUS: Der Bot liest den Stream weiter und rechnet mit, macht aber keinen Trade. „Beobachten“ AUS: Er öffnet ihn gar nicht mehr, das ist dasselbe wie der Haken „An“ bei „Streams bearbeiten“.
 - **Spalte „Erkannt an“:** Sie sagt bei jedem Signal, woran der Stream als live erkannt wurde: Kerzen, Uhr, Kurs oder YouTube. Im Fenster mit dem Screenshot steht auch, was nicht ging.
 - **Kerzenvergleich abschalten:** „Zeiten und Internet“, Haken bei „Kerzen vergleichen“ wegnehmen. Dann zählen wie früher nur Uhr und Kurs.
 - **Spalte „Live“:** ✔ Kerzen = die echten Kerzen liegen genau auf denen im Bild, auch die neuesten. Die Uhrzeit im Stream ist dann egal. ✔ Uhr = die Uhr im Bild stimmt. ✔ Kurs = der Kurs im Bild passt zum echten. ? = nichts davon lesbar.

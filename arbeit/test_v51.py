@@ -26,7 +26,7 @@ b.switches=L.clean({**base,'vorher':'markt'}); e=sig(101.,99.,103.); assert len(
 m.order_state=lambda o:('wartet',0,0.); b.trades['limit']=[t for t in b.trades['limit'] if t['direction']=='long']; weg.clear(); q[:]=[98.8,98.9]; b._check_limits(); assert weg==[501] and [t.get('grund') for t in b.trades['limit']]==['SL schon erreicht',None],(weg,b.trades['limit']); q[:]=[99.9,100.1]
 # Erkennung steht am Signal und in der Anzeige
 assert e['erkannt']==E and any(x['art']=='einzel' and x['erkannt']==E for x in b.trades['verlauf']); assert V.checked(e)[0]=='Kerzen + Kurs' and V.checked({})[0]=='–' and V.checked({'erkannt':{**E,'kerzen':'nein','kurs':'falsch'}})[0]=='unsicher'
-t=V.check_text({'erkannt':{**E,'kerzen':'nein'}}); print(t); assert 'Kerzen nicht erkannt' in t and '✔ Kurs' in t and 'Tafel' in t and '-3.2' in t and V.check_text({})==''; z=V.Views._trade_row(e,{})['z']; assert set(z)=={c[0] for c in V.HISTORY}
+t=V.check_text({'erkannt':{**E,'kerzen':'nein'}}); print(t); assert 'Kerzen nicht erkannt' in t and '✔ Kurs' in t and 'Tafel' in t and '-3.2' in t and V.check_text({})==''; z=V.Views._trade_row(e,{},{})['z']; assert set(z)=={c[0] for c in V.HISTORY}
 # Kerzen an und aus; Streams ohne lesbare Kerzen laufen weiter über Uhr und Kurs
 calls=[]; b._candles=lambda *a:calls.append(1) or C[0]; C=[(0,5)]; info=lambda uhr=None,kurs=None:{'BTCUSD':{'tf':'M5','uhr':uhr,'kurs':kurs}}; P={'BTCUSD':100.}; now=time.time()
 assert b._is_live('A',info(),P,now) and b.live['A']['art']=='Kerzen' and b.live['A']['pruefung']=={'kerzen':'passt','uhr':'nein','kurs':'nein'}

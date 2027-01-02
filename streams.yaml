@@ -647,6 +647,7 @@ streams:
   kanal: AutoFX
   zoom: 3
   handeln: true
+  aktiv: true
 - nr: 69
   name: The Reversal Trader BTC+Gold
   url: https://www.youtube.com/channel/UCgZDa5LJcY2dk0AcWjwTWog/live

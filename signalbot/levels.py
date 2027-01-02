@@ -127,6 +127,11 @@ def coin(symbol: str) -> str:
     return "XAU (Gold)" if symbol.startswith("XAU") else "XAG (Silber)" if symbol.startswith("XAG") else symbol.removesuffix("USD")
 
 
+def market_group(symbol: str) -> str:
+    """Gold und Silber laufen beim Broker wie Währungspaare, der Rest sind Coins."""
+    return "forex" if symbol.startswith(("XAU", "XAG")) else "krypto"
+
+
 def fmt(v: float | None) -> str:
     """Kurs mit so vielen Stellen, wie der Coin braucht: 49 565.48, 60.284, 0.04932."""
     if not v:

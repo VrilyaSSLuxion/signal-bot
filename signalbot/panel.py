@@ -17,14 +17,14 @@ import winerror
 
 from .common import ROOT, VERSION, STATE_DIR, STATUS_FILE, STOP_FILE, TRADES_FILE, load_config, load_switches, read_json, write_json
 from .common import FRESH_FILE, PREVIEW_DIR, PREVIEW_FILE, RELOAD_FILE, SWITCH_FILE
-from .levels import LIMITS, TIMEFRAMES, clock, coin, fmt as price
+from .levels import LIMITS, TIMEFRAMES, clock, coin, fmt as price, market_group
 from .bild import Tabs, Zoom
 from .einfuehrung import Guide, help_button
 from .fortschritt import Progress
 from .pool import POOL_FILE, all_streams, check, clean_url, next_nr, save_streams
 from .stil import AMBER, BAD, BG, BLUE, CARD, DIM, EDGE, FONT, GOLD, GREEN, HEAD, LINE, RED, TEXT, paint
 from .table import Hint, Table
-from .views import EA_TITLE, HISTORY, INFO_TITLE, LIVE_TITLE, MARKET_COLUMNS, NAMES, STREAM_COLUMNS, SYMBOLS, Views, ratio
+from .views import EA_TITLE, GROUPS, HISTORY, INFO_TITLE, LIVE_TITLE, MARKET_COLUMNS, NAMES, STREAM_COLUMNS, SYMBOLS, Views, fits, ratio
 
 TRIGGERS = {"Jeder Stream einzeln": 1, **{f"Mindestens {n} Streams einig": n for n in range(2, 7)}}
 PYTHON = str(ROOT / ".venv" / "Scripts" / "python.exe")
@@ -32,6 +32,7 @@ NO_WINDOW = subprocess.CREATE_NO_WINDOW
 READ_FILE = STATE_DIR / "meldungen_gelesen.json"  # bis wann der Nutzer die Meldungen gesehen hat
 LAYOUT_FILE = STATE_DIR / "fenster.json"  # welche Bereiche zugeklappt sind
 SETTINGS_HEIGHT = 262
+MENU_HINT = "Rechtsklick = Menü"
 TITLE = f"Signal-Bot {VERSION}"
 WHOLE = {"atr.periode", "magic", "max_trades", "max_spread", "martingale.stufen", "neustart", "max_offen", "stall", "nachholen", "limit_min", "fest", "pruefen", "markt_bis", "offline_min"}
 
@@ -183,23 +184,31 @@ class Panel(Views):
                                    bold=("markt", "floating", "heute", "gesamt"))
         self.markets_table.pack(fill="both", expand=True)
 
-        body, tools = self._section("streams", "LIVESTREAMS", grow=True)
+        body, tools = self._section("streams", "LIVESTREAMS", grow=True, width=124)  # schmal, daneben stehen viele Knöpfe
         self.chips = {}
 
         def small(title, cmd, color, **where):
             b = self._button(tools, title, cmd, color)
-            b.config(font=(FONT, 9, "bold"), padx=10, pady=1)
+            b.config(font=(FONT, 9, "bold"), padx=6, pady=1)
             b.pack(**where)
             return b
-        for sym in [None, *SYMBOLS]:
-            self.chips[sym] = small({"XAUUSD": "Gold", "XAGUSD": "Silber"}.get(sym, coin(sym)) if sym else "Alle", lambda x=sym: self.choose_market(x), LINE, side="left", padx=(0, 5))
+        order = [None, *(x for g in GROUPS for x in (g, *(s for s in SYMBOLS if market_group(s) == g)))]  # Alle | Krypto, seine Coins | Forex, Gold und Silber
+        for sym in order:
+            self.chips[sym] = small(GROUPS.get(sym) or coin(sym) if sym else "Alle", lambda x=sym: self.choose_market(x), LINE, side="left", padx=(9 if sym in GROUPS else 0, 3))
         self.kind_buttons = self._choices(tools, {None: "Alle Arten", "signal": "Signale", "live": "Live-Trading", "ea": "EA-Bots", "info": "Heatmaps"}, self.choose_kind)
         tools.winfo_children()[-1].config(bg=HEAD)
-        small("↻  Alle mit Problem", self.reload_problems, BLUE, side="right", padx=(5, 0))
-        small("↻  Markierten laden", self.reload_selected, BLUE, side="right", padx=(5, 0))
-        self.tool_note = tk.Label(tools, bg=HEAD, fg=DIM, font=(FONT, 9),
-                                  text="Rechtsklick = Menü")
-        self.tool_note.pack(side="left", padx=10)
+        for b in self.kind_buttons.values():
+            b.config(padx=6)
+            b.pack_configure(padx=(0, 3))
+        b = small("↻ Mit Problem", self.reload_problems, BLUE, side="right", padx=(4, 0))
+        Hint((b,), lambda: "Alle Streams mit einem Problem neu laden")
+        b = small("↻ Markierten", self.reload_selected, BLUE, side="right", padx=(4, 0))
+        Hint((b,), lambda: "Den markierten Stream neu laden")
+        self.tool_note = tk.Label(tools, bg=HEAD, fg=DIM, font=(FONT, 9), anchor="w",
+                                  text=MENU_HINT)
+        self.tool_note.pack(side="left", fill="x", expand=True, padx=(6, 0))
+        self.tool_note.bind("<Configure>", lambda e: self.tool_note["text"] in ("", MENU_HINT) and self.tool_note.config(text=MENU_HINT if e.width > 120 else ""))  # kein halbes Wort
+        Hint((self.tool_note,), lambda: self.tool_note["text"])  # lange Meldungen ganz zeigen
         self.table = Table(body, STREAM_COLUMNS, name="streams", on_click=self.click_stream, on_double=lambda i: self.view(i[0]), menu=self.stream_menu,
                            row_height=24, bold=("name", "signal"))
         self.table.pack(fill="both", expand=True)
@@ -234,14 +243,14 @@ class Panel(Views):
         self.tick()
 
     # ---------- Bereiche mit Rahmen ----------
-    def _section(self, key: str, title: str, grow: bool = False) -> tuple[tk.Frame, tk.Frame]:
+    def _section(self, key: str, title: str, grow: bool = False, width: int = 212) -> tuple[tk.Frame, tk.Frame]:
         """Umrahmter Bereich mit Kopfzeile zum Auf- und Zuklappen: (Inhalt, Platz in der Kopfzeile)."""
         n = len(self.sections)
         outer = tk.Frame(self.area, bg=CARD, highlightthickness=2, highlightbackground=EDGE)
         outer.grid(row=n, column=0, sticky="nsew", pady=3)
         head = tk.Frame(outer, bg=HEAD, padx=8, pady=3)
         head.pack(fill="x")
-        place = tk.Frame(head, bg=HEAD, width=212, height=24)
+        place = tk.Frame(head, bg=HEAD, width=width, height=24)
         place.pack_propagate(False)
         place.pack(side="left")
         arrow = tk.Label(place, bg=HEAD, fg=TEXT, font=(FONT, 10, "bold"), cursor="hand2", width=2, anchor="w")
@@ -1085,12 +1094,13 @@ class Panel(Views):
                 self.show_rating()
         except OSError:
             pass  # noch keine Trades
-        self.table.set_rows([x for x in rows if self.kind in (None, x["art"]) and (x.get("titel") or self.market in (None, x["sym"]))])
+        self.table.set_rows([x for x in rows if self.kind in (None, x["art"]) and (x.get("titel") or fits(self.market, x["sym"]))])
         self._mark(self.kind_buttons, self.kind)
         self.show_net(d if active else {})
         self.show_memory(d if active else {})
         self.show_assets(d if active else {}, rows)
-        self.show_history({p["position"]: p["floating"] for p in d.get("positionen", [])} if active else {})
+        positions = d.get("positionen", []) if active else []
+        self.show_history({p["position"]: p["floating"] for p in positions}, {p["position"]: p["lot"] for p in positions})
         self.show_preview(d.get("streams", {}) if active else {})
         self.show_markets(d)
 
