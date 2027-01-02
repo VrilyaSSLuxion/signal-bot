@@ -12,6 +12,7 @@ import webbrowser
 from . import auswertung as stats, speicher
 from .common import SHARP_FILE, MESSAGE_FILE, ORDER_DIR, PICTURE_DIR, PREVIEW_DIR, RELOAD_FILE, STATUS_FILE, load_switches, read_json, write_json
 from .levels import DEFAULTS, coin, fmt as price, next_ladder
+from .kurs import LiveChart, LivePrices
 from .pool import all_streams, save_streams
 from .bild import Page, Tabs, Zoom, button, place
 from .stil import AMBER, BG, BLUE, CARD, DIM, EDGE, FONT, GOLD, GREEN, HEAD, LINE, PAPER_BAD, PAPER_GOOD, RED, TEXT, paint
@@ -20,8 +21,9 @@ from .table import Table
 KINDS = {"": "Alle", "signal": "Signale", "trade": "Trades", "warnung": "Warnungen", "technik": "Technik"}
 SYMBOLS = sorted(DEFAULTS["lots"])
 NAMES = {"ADAUSD": "ADA (Cardano)", "BTCUSD": "BTC (Bitcoin)", "DOGEUSD": "DOGE (Dogecoin)", "ETHUSD": "ETH (Ethereum)", "SOLUSD": "SOL (Solana)",
-         "XAUUSD": "XAU (Gold)", "XRPUSD": "XRP (Ripple)"}
+         "XAGUSD": "XAG (Silber)", "XAUUSD": "XAU (Gold)", "XRPUSD": "XRP (Ripple)"}
 EA_TITLE = "TRADING-BOTS VON ANDEREN"
+LIVE_TITLE = "LIVE-TRADING, HIER HANDELN MENSCHEN"
 INFO_TITLE = "HEATMAP UND ORDERBUCH, NUR ZUM ANSEHEN"
 PROBLEMS = ("eingefroren", "nicht live", "wartet", "unscharf", "Seite", "verdeckt")  # hier hilft vielleicht neu laden
 
@@ -125,7 +127,7 @@ class Views:
         win = self.signal_win
         if win is None or not win.winfo_exists():
             self.signal_win = win = Tabs(self.root, title)
-            place(win, 1330, 960, 30)
+            place(win, 1700, 960, 30)
         win.deiconify()
         win.lift()
         win.focus_force()
@@ -197,7 +199,13 @@ class Views:
         w.reward = tk.Label(foot, bg=CARD, fg=GOLD, font=(FONT, 13, "bold"), anchor="w", justify="left")
         w.reward.pack(fill="x", pady=(4, 0))
         w.info.pack(fill="x", pady=(2, 0))
+        if self.live_prices is None:
+            self.live_prices = LivePrices((self.cfg.get("mt5") or {}).get("path"))
+        frame = {"M1": "M1", "M5": "M5", "M15": "M15", "M30": "M15", "H1": "H1", "H4": "H1"}.get(next((x["timeframe"] for x in all_streams() if x["nr"] == w.nr), ""), "M5")
+        w.live = LiveChart(w.side, self.live_prices, e["symbol"], long_, e["ts"], frame)
+        w.live.pack(fill="y", expand=True, padx=(6, 0))
         w.entry = trade_id
+        self.watch_price()
         self.watch_signal(read_json(STATUS_FILE, {}), None)
 
     @staticmethod
@@ -291,6 +299,23 @@ class Views:
         for b in w.buttons:
             b.config(state="disabled")
         w.info.config(text="Wird übertragen ...", fg=AMBER)
+
+    def watch_price(self) -> None:
+        """Jede Sekunde der Kurs von jetzt, nur im Tab, der gerade vorn ist."""
+        if self.price_job:
+            self.root.after_cancel(self.price_job)
+        self.price_job, w = None, self.signal
+        if w is None:
+            return  # Fenster zu: der Thread hört von selbst auf
+        if getattr(w, "live", None):
+            def number(f):
+                try:
+                    return float(f.get().replace(" ", "").replace(",", ".")) or None
+                except ValueError:
+                    return None
+            v = {k: number(f) for k, f in w.fields.items()}
+            w.live.show(v["entry"], v["sl"], [(i, v[f"tp{i}"]) for i in (1, 2, 3) if v[f"tp{i}"]])
+        self.price_job = self.root.after(1000, self.watch_price)
 
     def watch_signal(self, d: dict, active: bool | None) -> None:
         """Alle offenen Tabs auffrischen, auch in den hinteren kann eine Antwort vom Bot kommen."""
@@ -561,21 +586,22 @@ class Views:
     # ---------- Tabelle der Streams ----------
     def stream_rows(self, d: dict) -> list[dict]:
         out, watched, eas = [], d.get("symbole", []), self.ea_numbers()
+        group = lambda nr: "ea" if nr in eas else "live" if nr in self.live_nr else "signal"
 
         def head(art, title):
             if not any(x["art"] == art for x in out):
                 out.append({"id": None, "sym": "", "art": art, "titel": True, "z": {"nr": (title, BLUE)}})
         away = {n: {"nr": r["nr"], "stand": ("nicht erreichbar" if r["fehler"] else "gerade nicht live") + (f" seit {time.strftime('%d.%m. %H:%M', time.localtime(r['seit']))}" if r.get("seit") else "")
                     + (", nur manchmal live" if r["zeitweise"] else "")} for n, r in d.get("offline", {}).items() if n not in d.get("streams", {})}
-        for name, r in sorted((away | d.get("streams", {})).items(), key=lambda x: (x[1].get("nr") in eas, x[0].lower())):
+        for name, r in sorted((away | d.get("streams", {})).items(), key=lambda x: (("signal", "live", "ea").index(group(x[1].get("nr"))), x[0].lower())):
             nr = r.get("nr", 0)
-            if nr in eas:
-                head("ea", EA_TITLE)
+            if group(nr) != "signal":
+                head(group(nr), EA_TITLE if nr in eas else LIVE_TITLE)
             charts = {k: v for k, v in r.get("charts", {}).items() if k in watched}
             both = len(self.stream_charts.get(nr, [])) > 1  # ein Stream mit zwei Märkten hat zwei Zeilen: 1a und 1b
             for i, (sym, c) in enumerate((charts or {k: {} for k in self.stream_charts.get(nr, []) if k in watched} or {"": {}}).items()):
                 letter = "abcdefghijk"[min(self.stream_charts[nr].index(sym), 10)] if both and sym in self.stream_charts[nr] else ""
-                out.append({"id": (nr, sym), "sym": sym, "art": "ea" if nr in eas else "signal",
+                out.append({"id": (nr, sym), "sym": sym, "art": group(nr),
                             "z": self._stream_cells(name, nr, sym, c, r["stand"], r.get("live")) | {"nr": (f"{nr}{letter}", TEXT, nr + i / 100)}})
         for name, r in sorted(d.get("info", {}).items(), key=lambda x: x[0].lower()):
             head("info", INFO_TITLE)

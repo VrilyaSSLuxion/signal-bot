@@ -20,7 +20,7 @@ DEFAULTS = {
     "risiko": 0.5,                                   # Prozent des Kontos je Trade
     "lot": 0.01,
     # Lot je Markt: 1 Lot ist je Coin sehr verschieden groß, diese Werte bewegen alle rund 5000 USD
-    "lots": {"BTCUSD": 0.1, "ETHUSD": 0.3, "XRPUSD": 0.06, "SOLUSD": 0.08, "ADAUSD": 0.04, "DOGEUSD": 0.1, "XAUUSD": 0.01},
+    "lots": {"BTCUSD": 0.1, "ETHUSD": 0.3, "XRPUSD": 0.06, "SOLUSD": 0.08, "ADAUSD": 0.04, "DOGEUSD": 0.1, "XAUUSD": 0.01, "XAGUSD": 0.02},
     "min_streams": 2,                                # 1 = jeder Stream handelt einzeln
     # Nach einem Verlust größer weitermachen, je Stream und Markt. ab = Zeitpunkt des Einschaltens, Älteres zählt nicht
     "martingale": {"an": False, "faktor": 1.5, "stufen": 3, "max_verlust": 2.0, "ab": 0.0},
@@ -29,7 +29,7 @@ DEFAULTS = {
     "max_spread": 50,                                # Spread höchstens so viel Prozent vom SL-Abstand
     "spread_auto": True,                             # Spreadfilter mit den gemessenen Werten statt der eigenen
     # Eigener Spreadfilter je Markt in Punkten, so wie MetaTrader den Spread anzeigt. 0 = aus
-    "spreads": {"BTCUSD": 2000, "ETHUSD": 0, "XRPUSD": 0, "SOLUSD": 0, "ADAUSD": 0, "DOGEUSD": 0, "XAUUSD": 33},
+    "spreads": {"BTCUSD": 2000, "ETHUSD": 0, "XRPUSD": 0, "SOLUSD": 0, "ADAUSD": 0, "DOGEUSD": 0, "XAUUSD": 33, "XAGUSD": 0},
     "zeit": {"an": False, "von": "10:00", "bis": "23:00"},   # nur in dieser Zeit neue Trades (Uhrzeit des PCs)
     "neustart": 12,                                  # alle x Stunden Programm und Streams frisch starten, 0 = nie
     "max_offen": 35,                                 # höchstens so viele Streams gleichzeitig, das Internet kann weniger erlauben
@@ -121,7 +121,7 @@ def in_hours(s: dict, now: float | None = None) -> bool:
 
 
 def coin(symbol: str) -> str:
-    return "XAU (Gold)" if symbol.startswith("XAU") else symbol.removesuffix("USD")
+    return "XAU (Gold)" if symbol.startswith("XAU") else "XAG (Silber)" if symbol.startswith("XAG") else symbol.removesuffix("USD")
 
 
 def fmt(v: float | None) -> str:

@@ -257,6 +257,33 @@ def terminal_levels(boxes, name: str, side: str, entry: float) -> tuple[float | 
     return tuple(found[k].pop() if len(found[k]) == 1 else None for k in ("sl", "tp"))
 
 
+def chart_position(boxes, price: float | None) -> tuple[ChartSignal | None, bool]:
+    """Offene Position im Chart von MetaTrader, auch am Handy: links an der Linie „SELL 0.05, +2.14 USD“, „SL, -14.52 USD“, rechts der Preis.
+
+    Zurück kommt (Signal ohne Symbol, zu sehen und für diesen Markt?). Der Preis rechts steht etwas tiefer als die Schrift links."""
+    boxes = [b for b in boxes if b[1] >= 0.6]
+    scale = [(y, v) for t, _, x, y in boxes if x > 0.78 and re.fullmatch(NUM, t) and (v := to_float(t)) and price and abs(v - price) / price < 0.12]
+    heads = [t for t, _, _, y in boxes if y < 0.25 and re.fullmatch(r"(SELL|BUY)( [\d.,]+)?", t)]
+    if len(scale) < 5 or len({h[:3] for h in heads}) < 2:  # die Knöpfe SELL und BUY oben gehören immer dazu
+        return None, False
+
+    def at(y):
+        near = sorted((abs(b - y - 0.009), v) for b, v in scale)
+        return near[0][1] if near[0][0] < 0.02 else None
+    sides = [(m[1], x, y) for t, _, x, y in boxes if x < 0.5 and y > 0.2 and (m := re.match(r"(SELL|BUY)\s*\d+[.,]\d+", t))]
+    if len({s for s, *_ in sides}) != 1:
+        return None, not any(0.25 < y < 0.86 and x < 0.5 and re.search(r"SELL|BUY|SL|TP|USD", t) for t, _, x, y in boxes)  # nur „nichts offen“, wenn dort gar nichts steht
+    side, x, y = sides[0]
+    if not (entry := at(y)):
+        return None, False
+    up, levels = side == "BUY", {"SL": set(), "TP": set()}
+    for t, _, a, b in boxes:
+        if a < 0.5 and (m := re.match(r"(SL|TP)\s*[,.]?\s*[-+\d]", t)) and (v := at(b)) and (v > entry) == (up == (m[1] == "TP")):
+            levels[m[1]].add(v)
+    sl, tp = (levels[k].pop() if len(levels[k]) == 1 else None for k in ("SL", "TP"))
+    return ChartSignal("", "long" if up else "short", "tabelle", entry, sl, tp), True
+
+
 def box_levels(img: np.ndarray, boxes, side: str, entry: float, price: float) -> tuple[float | None, float | None]:
     """SL und TP der eingezeichneten Long-/Short-Box: farbige Zahlen an der Preisskala, rot = SL, grün = TP.
 
@@ -523,7 +550,7 @@ def read_charts(img: np.ndarray, charts: list[str], aliases: dict[str, list[str]
         symbol, reason = expected, ""
         lag = clock_lag(boxes, time.time())
         if art == "liste":  # Trade-Liste eines Bots. Sie blättert oft, ein fehlender Markt heißt also nicht "geschlossen"
-            pos = listed_position(boxes, "GOLD|XAU" if expected == "XAUUSD" else expected.removesuffix("USD"),
+            pos = listed_position(boxes, {"XAUUSD": "GOLD|XAU", "XAGUSD": "SILVER|XAG"}[expected] if expected.startswith("XA") else expected.removesuffix("USD"),
                                   (prices or {}).get(expected))
             table = sum(conf >= 0.6 and bool(re.search(r"\b(LONG|SHORT|SHRT|BUY|SELL)\b", t)) for t, conf, *_ in boxes) >= 3
             pos = pos if table else None
@@ -547,6 +574,13 @@ def read_charts(img: np.ndarray, charts: list[str], aliases: dict[str, list[str]
             named = any(re.search(rf"(?<![A-Z]){expected.removesuffix('USD')}\W*(LONG|SHORT|BUY|SELL)?$", t) for t, *_ in boxes)
             info[expected] = {"tf": None, "grund": "" if pos else "keine offene Position" if table else "keine Tabelle erkennbar",
                               "leer": table and not pos and not (re.search(r"\b(BUY|SELL)\b", text) if terminal else named)}
+            continue
+        if art == "mt5chart":  # Mensch, der im MetaTrader handelt: die Position steht an der Linie im Chart
+            pos, seen = chart_position(boxes, (prices or {}).get(expected))
+            if pos:
+                pos.symbol = expected
+            out[expected], info[expected] = pos, {"tf": None, "uhr": lag, "leer": seen and not pos,
+                                                  "grund": "" if pos else "keine offene Position" if seen else "MetaTrader gerade nicht oder mit anderem Markt zu sehen"}
             continue
         if prices:
             symbol = symbol_by_price(boxes, prices, aliases, expected)

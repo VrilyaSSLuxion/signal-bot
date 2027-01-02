@@ -1,5 +1,13 @@
 # Versionen
 
+## V5.0 (02.01.2027)
+- Fenster mit dem Screenshot: rechts der Kurs von jetzt in groß, der Abstand zu Einstieg, Stop-Loss und Take-Profit und ein kleiner Live-Chart (M1, M5, M15, H1)
+- Dort steht auch, ob der Kurs seit dem Signal schon am Stop-Loss oder am Take-Profit 1 war
+- Neue Gruppe „Live-Trading“ für Streams, in denen Menschen handeln, mit eigenem Filterknopf
+- Silber (XAG) kann gelesen und gehandelt werden, sobald es bei den Märkten angekreuzt ist
+- Neuer Leser für Trader, bei denen die Position im MetaTrader-Chart steht
+- Neue Streams, zuerst nur auf Papier: Ocs Ai Trader Gold+Silber, Sin City Crypto, God of Finance, Pro Liquidity Fx
+
 ## V4.9 (02.01.2027)
 - Kerzenvergleich: Der Bot legt die echten Kerzen auf den Chart im Stream. Liegen sie genau übereinander und sind die neuesten schon da, ist der Stream live, egal welche Uhrzeit oder Zeitzone dort steht
 - Fehlen die neuesten Kerzen, gilt das Bild als alt und wird nicht gehandelt

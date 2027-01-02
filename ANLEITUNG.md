@@ -1,4 +1,4 @@
-# Signal-Bot V4.9: Bedienung
+# Signal-Bot V5.0: Bedienung
 
 Der Bot öffnet mehrere YouTube-Signal-Streams, liest die Signale aus den Charts, stimmt sie ab und
 verfolgt sie auf Papier. Orders gibt er nur, wenn du es einschaltest, und nur auf einem Demo-Konto.
@@ -53,6 +53,9 @@ Keine Anlageberatung. Die alte Fassung mit Konzept liegt in `alt/`.
 - **An und aus:** in der Liste auf den Haken in der Spalte „An“ klicken. Ausgeschaltete Streams öffnet der Bot nicht mehr.
 - **Heatmap / Orderbuch:** eigene Gruppe nur zum Ansehen. Der Bot prüft, ob sie online sind, öffnet sie aber nicht und handelt sie nicht,
   weil sie keine Kauf- oder Verkaufssignale zeigen. „YouTube“ öffnet sie im normalen Browser.
+- **Kurs von jetzt:** Im Fenster mit dem Screenshot stehen rechts der aktuelle Kurs, der Abstand zu Einstieg, Stop-Loss und Take-Profit und ein kleiner Chart, der jede Sekunde nachzieht (M1, M5, M15, H1).
+- **Gruppe „Live-Trading“:** Streams, in denen ein Mensch handelt. Neue Streams dieser Art stehen erst auf „nur Papier“, einschalten unter „Einzelne Streams“.
+- **Silber (XAG):** in den Einstellungen bei „Märkte“ ankreuzen, dann wird es gelesen und gehandelt.
 - **Spalte „Live“:** ✔ Kerzen = die echten Kerzen liegen genau auf denen im Bild, auch die neuesten. Die Uhrzeit im Stream ist dann egal. ✔ Uhr = die Uhr im Bild stimmt. ✔ Kurs = der Kurs im Bild passt zum echten. ? = nichts davon lesbar.
   ✖ alt = die neuesten Kerzen fehlen, oder Uhr und Kurs passen nicht, wahrscheinlich eine Aufzeichnung. Der Stream zählt dann nicht mit. Andere Zeitzonen sind erlaubt.
 - **Reihenfolge und Nummern:** Die Listen sind nach dem Alphabet geordnet. Jeder Stream behält seine feste Nummer, weil sie in der

@@ -6,12 +6,12 @@
 # timeframe: Zeitebene des Charts (M1, M5, M15, ...) oder auto = aus der Kopfzeile lesen
 # bereiche:  (optional) Lage der Charts im Bild als Anteil 0..1: [links, oben, rechts, unten]
 # art:       (optional) level | pfeile | farbschild | diamondschild | bedingung | position | tabelle (Zeile "Current Position") | liste (Trade-Liste eines Bots), wenn nur diese Art gelesen werden soll
-#            dreiecke (Market Liberator) | punkte (AutoFX, Höhe = Stop-Loss)
+#            mt5chart (Mensch handelt im MetaTrader, Position steht an der Linie im Chart) | dreiecke (Market Liberator) | punkte (AutoFX, Höhe = Stop-Loss)
 #            text:<Muster> = fester Satz im Bild, z. B. text:BOT SIGNAL.*(LONG|SHORT)
 # zeitweise: true = nur manchmal live, keine Meldung, wenn er fehlt
 # zoom:      (optional) Vergrößerung vor dem Lesen, Standard 2, bei winziger Schrift 2.5 bis 3
 # nr:        feste Nummer des Streams, steht am Ende der Magic Number
-# kategorie: (optional) ea = Trading-Bot von anderen, steht im Bedienfenster in einer eigenen Gruppe
+# kategorie: (optional) live = hier handelt ein Mensch, ea = Trading-Bot von anderen, steht im Bedienfenster in einer eigenen Gruppe
 # kanal:     YouTube-Kanal, trägt das Bedienfenster ein
 # aktiv:     false = Stream überspringen
 # betreiber: gleicher Betreiber/gleicher Indikator = zählt bei der Abstimmung nur EINMAL
@@ -584,7 +584,7 @@ streams:
   handeln: false
 - nr: 63
   name: Kamal Patel Kairi BTC 5m
-  url: https://www.youtube.com/watch?v=WJKOla4NPlo
+  url: https://www.youtube.com/watch?v=2OWn9vxmjvo
   charts: [BTCUSD]
   timeframe: M5
   betreiber: kamal patel trades
@@ -613,6 +613,7 @@ streams:
   kanal: CryptoClaudius
   zeitweise: true
   handeln: false
+  kategorie: live
 - nr: 66
   name: Live Forex Trading BTC 15m
   url: https://www.youtube.com/watch?v=f7u0QC52Rc4
@@ -686,4 +687,54 @@ streams:
   betreiber: dailytradingtips
   kanal: Daily Trading Tips
   kategorie: info
+  handeln: false
+- nr: 73
+  name: Ocs Ai Trader Gold+Silber 5m
+  url: https://www.youtube.com/watch?v=Kslc-7dJIgQ
+  charts: [XAUUSD, XAGUSD]
+  timeframe: M5
+  betreiber: ocsai
+  bereiche:
+  - [0.0, 0.065, 0.385, 0.685]
+  - [0.385, 0.065, 0.77, 0.685]
+  art: level
+  kanal: Ocs Ai Trader
+  handeln: false
+- nr: 74
+  name: Sin City Crypto BTC
+  url: https://www.youtube.com/@SinCityCrypto/live
+  charts: [BTCUSD]
+  timeframe: auto
+  betreiber: sincitycrypto
+  kanal: Sin City Crypto
+  zeitweise: true
+  kategorie: live
+  handeln: false
+- nr: 75
+  name: God of Finance BTC+Gold
+  url: https://www.youtube.com/@thegodoffinance/live
+  charts: [BTCUSD, XAUUSD]
+  timeframe: auto
+  betreiber: godoffinance
+  bereiche:
+  - [0, 0, 1, 1]
+  - [0, 0, 1, 1]
+  kanal: God of Finance | Day Trader
+  zeitweise: true
+  kategorie: live
+  handeln: false
+- nr: 76
+  name: Pro Liquidity Fx (MetaTrader)
+  url: https://www.youtube.com/@ProLiquidityFx/live
+  charts: [BTCUSD, XAUUSD]
+  timeframe: M5
+  betreiber: proliquidity
+  bereiche:
+  - [0.715, 0, 1, 1]
+  - [0.715, 0, 1, 1]
+  art: mt5chart
+  zoom: 2.5
+  kanal: Pro Liquidity Fx
+  zeitweise: true
+  kategorie: live
   handeln: false

@@ -24,7 +24,7 @@ from .fortschritt import Progress
 from .pool import POOL_FILE, all_streams, check, clean_url, next_nr, save_streams
 from .stil import AMBER, BAD, BG, BLUE, CARD, DIM, EDGE, FONT, GOLD, GREEN, HEAD, LINE, RED, TEXT, paint
 from .table import Hint, Table
-from .views import EA_TITLE, HISTORY, INFO_TITLE, MARKET_COLUMNS, NAMES, STREAM_COLUMNS, SYMBOLS, Views, ratio
+from .views import EA_TITLE, HISTORY, INFO_TITLE, LIVE_TITLE, MARKET_COLUMNS, NAMES, STREAM_COLUMNS, SYMBOLS, Views, ratio
 
 TRIGGERS = {"Jeder Stream einzeln": 1, **{f"Mindestens {n} Streams einig": n for n in range(2, 7)}}
 PYTHON = str(ROOT / ".venv" / "Scripts" / "python.exe")
@@ -43,7 +43,7 @@ SIZES = {"Festes Risiko in USD": "usd", "Risiko in % vom Konto": "risiko", "Fest
 
 LATE = {"Limit-Order am Einstieg": "limit", "sofort zum Marktpreis": "markt", "nah dran: Markt, sonst Limit": "nah"}
 TP_PARTS = {"je ein Drittel": "drittel", "70 %, 15 %, 15 %": "70", "50 %, 30 %, 20 %": "50", "alles bei TP1": "tp1"}
-KINDS = {"Signal-Stream": "signal", "Trading-Bot (EA)": "ea", "Heatmap / Orderbuch": "info"}
+KINDS = {"Signal-Stream": "signal", "Live-Trading (Mensch)": "live", "Trading-Bot (EA)": "ea", "Heatmap / Orderbuch": "info"}
 
 
 def _tidy(self) -> None:
@@ -108,6 +108,9 @@ class Panel(Views):
         self.memory_win: tk.Toplevel | None = None
         self.memory_ts = 0.0
         self.signal_win: Tabs | None = None   # Fenster mit einem Tab je Signal
+        self.live_prices = None               # Kurs von jetzt für dieses Fenster
+        self.price_job = None
+        self.live_nr: set[int] = set()
         self.messages: list[dict] = []        # aus meldungen.jsonl, das neueste zuletzt
         self.messages_stamp = 0.0
         self.messages_win: tk.Toplevel | None = None
@@ -189,7 +192,7 @@ class Panel(Views):
             return b
         for sym in [None, *SYMBOLS]:
             self.chips[sym] = small(coin(sym) if sym else "Alle", lambda x=sym: self.choose_market(x), LINE, side="left", padx=(0, 5))
-        self.kind_buttons = self._choices(tools, {None: "Alle Arten", "signal": "Signale", "ea": "EA-Bots", "info": "Heatmaps"}, self.choose_kind)
+        self.kind_buttons = self._choices(tools, {None: "Alle Arten", "signal": "Signale", "live": "Live-Trading", "ea": "EA-Bots", "info": "Heatmaps"}, self.choose_kind)
         tools.winfo_children()[-1].config(bg=HEAD)
         small("↻  Alle mit Problem", self.reload_problems, BLUE, side="right", padx=(5, 0))
         small("↻  Markierten laden", self.reload_selected, BLUE, side="right", padx=(5, 0))
@@ -397,7 +400,7 @@ class Panel(Views):
     def fill_pool(self, select: int | None = None) -> None:
         self.pool_tree.delete(*self.pool_tree.get_children())
         streams = all_streams()
-        order, (col, down) = {"ea": 1, "info": 2}, self.pool_sort
+        order, (col, down) = {"live": 1, "ea": 2, "info": 3}, self.pool_sort
         value = {"nr": lambda x: x["nr"], "an": lambda x: not x.get("aktiv", True), "markt": lambda x: "+".join(coin(c) for c in x["charts"]), "url": lambda x: x["url"],
                  "tf": lambda x: TIMEFRAMES.index(x["timeframe"]) if x["timeframe"] in TIMEFRAMES else 99, "name": lambda x: x["name"].lower()}[col]
         streams.sort(key=lambda x: x["name"].lower())
@@ -407,7 +410,7 @@ class Panel(Views):
             self.pool_tree.heading(c, text=title + ((" ▼" if down else " ▲") if c == col else ""))
         for x in streams:
             if (kind := x.get("kategorie")) in order and not self.pool_tree.exists("kopf" + kind):
-                self.pool_tree.insert("", "end", iid="kopf" + kind, tags=("kopf",), values=("", "", EA_TITLE if kind == "ea" else INFO_TITLE, "", "", ""))
+                self.pool_tree.insert("", "end", iid="kopf" + kind, tags=("kopf",), values=("", "", {"ea": EA_TITLE, "live": LIVE_TITLE}.get(kind, INFO_TITLE), "", "", ""))
             on = x.get("aktiv", True)
             self.pool_tree.insert("", "end", iid=str(x["nr"]), tags=() if on else ("aus",), values=(
                 x["nr"], "✔" if on else "–", x["name"], "+".join(coin(c) for c in x["charts"]), x["timeframe"], x["url"]))
@@ -1037,6 +1040,7 @@ class Panel(Views):
                 pool = all_streams()
                 self.ea_nr, self.ea_stamp = {x["nr"] for x in pool if is_ea(x)}, stamp
                 self.info_nr = {x["nr"] for x in pool if x.get("kategorie") == "info"}
+                self.live_nr = {x["nr"] for x in pool if x.get("kategorie") == "live"}
                 self.stream_charts = {x["nr"]: x["charts"] for x in pool}
         except OSError:
             pass

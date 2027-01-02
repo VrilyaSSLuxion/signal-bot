@@ -27,7 +27,7 @@ for k in ('bild','crv','mart'): double(k); print(k,t.widths[k])
 f=t.fonts[0]; assert t.widths['bild']==f.measure('zeigen')+20 < t.fonts[1].measure('Screenshot'), t.widths['bild']
 snap('v45_breite')
 for c in ('nr','markt','tf','url','an'):
-    x.sort_pool(c); rows=[x.pool_tree.item(i,'values') for i in x.pool_tree.get_children() if i.isdigit()]; n=sum(1 for s in P.all_streams() if s.get('kategorie') not in ('ea','info')); k={'nr':0,'an':1,'markt':3,'tf':4,'url':5}[c]; v=[q[k] for q in rows[:n]]
+    x.sort_pool(c); rows=[x.pool_tree.item(i,'values') for i in x.pool_tree.get_children() if i.isdigit()]; n=sum(1 for s in P.all_streams() if s.get('kategorie') not in ('ea','info','live')); k={'nr':0,'an':1,'markt':3,'tf':4,'url':5}[c]; v=[q[k] for q in rows[:n]]
     if c=='nr': assert [int(q) for q in v]==sorted(int(q) for q in v)
     elif c in('markt','url'): assert v==sorted(v)
 x.sort_pool('nr'); x.sort_pool('nr'); assert x.pool_sort==('nr',True); x.sort_pool('nr'); assert x.pool_sort==('name',False)

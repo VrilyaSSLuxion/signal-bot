@@ -34,6 +34,8 @@ class Viewer:
         self.tools.pack(side="right", padx=10)
         self.foot = tk.Frame(self, bg=BG)
         self.foot.pack(side="bottom", fill="x")
+        self.side = tk.Frame(self, bg=BG)  # rechts neben dem Bild, leer ist er unsichtbar
+        self.side.pack(side="right", fill="y")
         box = tk.Frame(self, bg=BG)
         box.pack(fill="both", expand=True)
         self.canvas = c = tk.Canvas(box, bg=BG, highlightthickness=0, cursor="fleur")

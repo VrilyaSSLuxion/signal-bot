@@ -182,14 +182,14 @@ TOPICS = (
           tab="maerkte", find=part("maerkte")),
     Topic("streams", "Bereiche", "Livestreams",
           "Alle Streams mit ihrem letzten Signal. „Live“ sagt, ob das Bild wirklich live ist. „Ansehen“ zeigt den Stream, „laden“ öffnet ihn neu. "
-          "Ein Rechtsklick öffnet ein Menü, dort geht auch YouTube.\n\nDie alten Signale im Chart zählen nicht, gehandelt werden nur neue.",
+          "Ein Rechtsklick öffnet ein Menü, dort geht auch YouTube. In der Gruppe „Live-Trading“ handeln Menschen, keine Programme.\n\nDie alten Signale im Chart zählen nicht, gehandelt werden nur neue.",
           tab="streams", find=part("streams"), short=True),
     Topic("bereiche", "Bereiche", "Auf, zu und groß",
           "Jeder Bereich klappt mit einem Klick auf seinen Namen auf und zu. „groß“ rechts zeigt ihn allein über das ganze Fenster, „zurück“ stellt alles wieder her.",
           tab="streams", find=lambda p: [p.sections["streams"]["name"], p.sections["streams"]["gross"]]),
     # ---------- Einstellungen: Signale ----------
     Topic("markt_wahl", "Signale", "Welche Märkte?",
-          "Nur angekreuzte Märkte werden gelesen und gehandelt. Gold (XAU) ist am Wochenende geschlossen.",
+          "Nur angekreuzte Märkte werden gelesen und gehandelt. Gold (XAU) und Silber (XAG) sind am Wochenende geschlossen.",
           tab=S, find=row(S, "Märkte"), now=lambda p: ", ".join(x.removesuffix("USD") for x, v in p.markets.items() if v.get()) or "keiner"),
     Topic("ausloesen", "Signale", "Signal auslösen",
           "„Jeder Stream einzeln“: Jedes neue Signal wird sofort ein Trade.\n\n"
@@ -299,7 +299,7 @@ TOPICS = (
     # ---------- Trades ----------
     Topic("trades", "Trades und Ergebnisse", "Trades und Signale",
           "Jedes Signal mit Einstieg, Stop-Loss, Take-Profit und Ergebnis. Goldene Zeile: echter Demo-Trade. „nur Papier“: Der Bot hat nur mitgerechnet, es war kein Geld im Spiel.\n\n"
-          "„zeigen“ öffnet das Bild vom Signal. Mit „übertragen“ schickst du es selbst nach MetaTrader, zum Marktpreis oder als Limit-Order. Die Werte kannst du vorher ändern.",
+          "„zeigen“ öffnet das Bild vom Signal. Mit „übertragen“ schickst du es selbst nach MetaTrader, zum Marktpreis oder als Limit-Order. Die Werte kannst du vorher ändern. Rechts daneben siehst du den Kurs von jetzt und einen kleinen Live-Chart.",
           tab=T, find=whole(T), short=True),
     Topic("einzel", "Trades und Ergebnisse", "Einzelne Streams",
           "Jedes Signal jedes Streams, nur auf Papier und immer mit demselben Maß gerechnet. So lassen sich die Streams fair vergleichen.\n\n"

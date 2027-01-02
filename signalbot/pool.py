@@ -26,7 +26,7 @@ POOL_FILE = ROOT / "streams.yaml"
 MAX_NR = 99  # die Nummer steht zweistellig am Ende der Magic Number
 CHECK_SECONDS = 45  # so lange darf eine Prüfung bei langsamem Internet höchstens dauern
 WATCH = "https://www.youtube.com/watch?v="
-SHORT = {"BTCUSD": "BTC", "XAUUSD": "XAU", "ETHUSD": "ETH", "SOLUSD": "SOL", "XRPUSD": "XRP", "ADAUSD": "ADA", "DOGEUSD": "DOGE"}
+SHORT = {"BTCUSD": "BTC", "XAUUSD": "XAU", "XAGUSD": "XAG", "ETHUSD": "ETH", "SOLUSD": "SOL", "XRPUSD": "XRP", "ADAUSD": "ADA", "DOGEUSD": "DOGE"}
 VIDEO_ID = re.compile(r"[\w-]{11}")
 
 
