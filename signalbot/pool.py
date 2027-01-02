@@ -8,7 +8,9 @@ import html
 import json
 import re
 import sys
+import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import zlib
@@ -16,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import yaml
 
-from .common import ROOT
+from .common import ROOT, STATE_DIR, read_json, write_json
 from .titel import markets
 
 
@@ -77,13 +79,61 @@ def clean_url(text: str) -> str | None:
     return f"https://www.youtube.com/watch?v={video}" if VIDEO_ID.fullmatch(video) else None
 
 
+class Brake:
+    """YouTube sagt „Too Many Requests“: dann gar nicht mehr fragen, erst 15, dann 30, dann 60 Minuten lang. Danach fragt zuerst nur einer.
+
+    Die Pause steht in einer Datei, damit ein Neustart sie nicht vergisst."""
+
+    def __init__(self) -> None:
+        d = read_json(BRAKE_FILE, {})
+        self.until, self.step, self.lock, self.trying = d.get("bis", 0.0), d.get("stufe", 0), threading.Lock(), 0.0
+
+    def active(self) -> bool:
+        return time.time() < self.until
+
+    def enter(self) -> None:
+        with self.lock:
+            now = time.time()
+            if now < self.until or (self.step and now - self.trying < 30):  # der erste Versuch nach der Pause läuft noch
+                raise OSError(f"YouTube bremst, Pause bis {time.strftime('%H:%M', time.localtime(max(self.until, now)))}")
+            if self.step:
+                self.trying = now
+
+    def hit(self, wait: str | None) -> None:
+        with self.lock:
+            if time.time() < self.until:
+                return  # mehrere Antworten derselben Runde zählen einmal
+            self.step += 1
+            minutes = max(min(60, 15 * 2 ** (self.step - 1)), min(360, int(wait) / 60 if wait and wait.isdigit() else 0))
+            self.until, self.trying = time.time() + 60 * minutes, 0.0
+            write_json(BRAKE_FILE, {"bis": self.until, "stufe": self.step})
+
+    def free(self) -> None:
+        with self.lock:
+            if self.step:
+                self.until, self.step, self.trying = 0.0, 0, 0.0
+                write_json(BRAKE_FILE, {})
+
+
+BRAKE_FILE = STATE_DIR / "bremse.json"
+brake = Brake()
+
+
 def load_page(url: str, seconds: float = CHECK_SECONDS) -> str:
     """Seite von YouTube als Text. Fehler: OSError oder zlib.error."""
     req = urllib.request.Request(url, headers={
         "User-Agent": "Mozilla/5.0", "Accept-Language": "en", "Accept-Encoding": "gzip",  # gepackt: ein Bruchteil
         "Cookie": "SOCS=CAI",  # Cookie-Hinweis: nur notwendige Cookies
     })
-    with urllib.request.urlopen(req, timeout=min(20, seconds)) as r:
+    brake.enter()
+    try:
+        answer = urllib.request.urlopen(req, timeout=min(20, seconds))
+    except urllib.error.HTTPError as e:
+        if e.code == 429:
+            brake.hit(e.headers.get("Retry-After"))
+        raise
+    brake.free()
+    with answer as r:
         end, raw = time.time() + seconds, b""
         while part := r.read1(65536):
             raw += part

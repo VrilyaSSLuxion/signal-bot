@@ -8,6 +8,7 @@
 - Zeichnungen zu Limit oder Markt, mehreren Zielen und Martingale
 - Vorschau nutzt die ganze Fensterbreite
 - Beschreibung auf GitHub mit Bildern von allen Bereichen
+- Behoben: Bremst YouTube die Live-Prüfung („Too Many Requests“), macht der Bot jetzt eine Pause, statt immer weiter zu fragen. Auch nach einem Neustart öffnet er die Streams, die kurz vorher noch live waren
 
 ## V4.7 (01.01.2027)
 - Statuszeile oben: welcher Stream gerade gelesen wird, der wievielte Durchlauf heute, Fortschrittsbalken und geschätzte Restzeit

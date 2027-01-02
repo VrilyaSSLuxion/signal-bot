@@ -8,13 +8,14 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from .common import STATE_DIR, read_json, write_json
-from .pool import check, live_videos
+from .pool import brake, check, live_videos
 from .titel import alike, frames, markets
 
 log = logging.getLogger("signalbot")
 WATCH_FILE = STATE_DIR / "streams_live.json"
 TELL_AFTER = 20 * 60     # so lange darf ein Stream weg sein, bevor eine Meldung kommt
 TELL_AGAIN = 24 * 3600
+REMEMBER = 6 * 3600       # bremst YouTube, gilt ein Stream noch so lange als live, wie er zuletzt bestätigt war. Gehandelt wird dann nur mit Uhr oder Kurs im Bild
 ERROR_MIN = 4            # nach einem Fehler nicht sofort wieder fragen, sonst sperrt YouTube („Too Many Requests“)
 def successor(title: str, found: list[tuple[str, str]], taken: set[str]) -> tuple[str | None, list[tuple[str, str]]]:
     """(neue Video-ID, wenn sie eindeutig ist, sonst None; passende Streams desselben Kanals)."""
@@ -28,6 +29,7 @@ def successor(title: str, found: list[tuple[str, str]], taken: set[str]) -> tupl
 class Watcher:
     def __init__(self) -> None:
         self.state: dict[str, dict] = read_json(WATCH_FILE, {})  # Schlüssel: Nummer des Streams
+        self.told = 0.0
         self.last: dict[str, dict] = {}                          # letztes Ergebnis der Online-Prüfung
 
     def run(self, pool: list[dict], online_min: float, offline_min: float, everything: bool = False) -> dict:
@@ -38,15 +40,28 @@ class Watcher:
             wait = 60 * (online_min if old and old["status"] == "online" else offline_min if old and old["status"] == "offline" else ERROR_MIN)
             if everything or not old or old["url"] != s["url"] or now - old["geprueft"] >= wait - 15:
                 due.append(s)
-        with ThreadPoolExecutor(5) as ex:
+        was = brake.active()
+        with ThreadPoolExecutor(2) as ex:  # nicht alle auf einmal, sonst bremst YouTube
             for r in ex.map(check, due):
-                self.last[str(r["nr"])] = r | {"geprueft": now}
+                self.last[str(r["nr"])] = self._remembered(r, now) if r["status"] == "fehler" else r | {"geprueft": now}
         self.last = {k: v for k, v in self.last.items() if k in {str(s["nr"]) for s in pool}}
         # immer die Felder aus der Liste nehmen, der Nutzer kann sie seit der letzten Prüfung geändert haben
-        results = [{**{k: v for k, v in self.last[str(s["nr"])].items() if k in ("status", "video", "info", "kanal_id", "geprueft")}, **s} for s in pool]
+        results = [{**{k: v for k, v in self.last[str(s["nr"])].items() if k in ("status", "video", "info", "kanal_id", "geprueft", "vermutet")}, **s} for s in pool]
         new, notes = self._follow(results, {str(s["nr"]) for s in due}, now)
+        if brake.active() and not was and now - self.told > 6 * 3600:
+            self.told = now
+            notes.append(f"YouTube bremst gerade die Live-Prüfung, nächster Versuch um {time.strftime('%H:%M', time.localtime(brake.until))}. "
+                         "Die Streams laufen weiter. Gehandelt wird nur, wenn Uhr oder Kurs im Bild stimmen")
         write_json(WATCH_FILE, self.state)
         return {"ok": results, "neu": new, "meldungen": notes, "gefragt": len(due)}
+
+    def _remembered(self, r: dict, now: float) -> dict:
+        """YouTube bremst: Was vor Kurzem noch live war, gilt weiter als live. „geprueft“ bleibt die alte Zeit, damit vor jedem Signal neu geprüft wird."""
+        st = self.state.get(str(r["nr"]), {})
+        video = r["url"][-11:] if "watch?v=" in r["url"] else st.get("video")
+        if brake.step and video and st.get("url") == r["url"] and "weg" not in st and now - st.get("online", 0) < REMEMBER:
+            return r | {"status": "online", "video": video, "geprueft": st["online"], "vermutet": True}
+        return r | {"geprueft": now}
 
     def _follow(self, results: list[dict], asked: set[str], now: float) -> tuple[dict, list[str]]:
         new, missing, notes = {}, [], []
@@ -60,10 +75,12 @@ class Watcher:
                 st["url"] = r["url"]
             if r.get("kanal_id"):
                 st["kanal_id"] = r["kanal_id"]
+            if r.get("vermutet"):
+                continue  # nichts Neues erfahren
             if r["status"] == "online":
                 if st.pop("gemeldet", None):
                     notes.append(f"Stream {r['nr']} ({r['name']}) ist wieder live")
-                st |= {"titel": r.get("info", ""), "online": now}
+                st |= {"titel": r.get("info", ""), "online": r.get("geprueft", now), "video": r.get("video")}
                 st.pop("weg", None)
                 continue
             if r["status"] == "fehler" and broken_net:
