@@ -52,4 +52,8 @@ assert r(T3)==r(T3+[('TP147,412',1.,.7,.1)])==('long',47320.,47229.,47412.,[4741
 assert r([])[3] is None and r([T3[0],T3[3]])[3] is None,'eine einzelne Kachel zählt nicht'
 H=[('ENTRY 147,320',1.,.7,.37),('TP147,412',1.,.7,.1)]; assert join_targets(H)==H,'Kurs über 100.000: nichts abtrennen'
 g=read_charts(cv2.resize(cv2.imread('arbeit/testbilder/tradevector_btc.jpg'),(1311,737)),['BTCUSD'],M.load_config()['symbols'],[[0,.07,1,.87]],'level',{'BTCUSD':47290.},2.)[0]['BTCUSD']; assert (g.direction,g.entry,g.sl,g.tps)==('long',47320.,47229.,[47412.,47503.,47595.]),g
+P2=[('BITCOIN',1.,.1,.03),('BUY',1.,.87,.552),('47,320',1.,.959,.552),('STOP 47,229',1.,.873,.644)]+[(f'TP{i}',1.,.825+.046*i,.587) for i in (1,2,3)]+[(v,1.,.825+.046*i,.61) for i,v in ((1,'47,412'),(2,'47,503'),(3,'47,595'))]
+g=interpret(P2,'BTCUSD',['BITCOIN']); assert (g.direction,g.entry,g.sl,g.tps)==('long',47320.,47229.,[47412.,47503.,47595.]),'Einstieg aus der Tafel'
+assert interpret(P2+[('CLOSED AT STOP',1.,.954,.644)],'BTCUSD',['BITCOIN']) is None,'beendeter Trade ist kein Signal'
+f,i=read_charts(cv2.imread('arbeit/testbilder/tradevector_btc_zu.png'),['BTCUSD'],M.load_config()['symbols'],[[0,.07,1,.87]],'level',{'BTCUSD':47150.},2.); assert f['BTCUSD'] is None and i['BTCUSD']['grund']=='kein Signal im Chart'
 print('TradeVector ok')

@@ -2,6 +2,7 @@
 
 ## V5.1.1 (02.01.2027)
 - Neuer Stream Nr. 77: TradeVector Labs „BTC Whale Watch“ mit Einstieg, Stop-Loss und drei Zielen
+- Steht in der Tafel „Closed at stop“, gilt das alte Signal nicht mehr
 - Ziele werden auch gelesen, wenn sie als Kacheln unter TP1, TP2, TP3 stehen
 - Alle Streams handeln jetzt auf dem Demo-Konto, nur die Heatmap Nr. 72 nicht
 

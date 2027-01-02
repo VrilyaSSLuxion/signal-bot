@@ -468,6 +468,11 @@ def join_targets(boxes) -> list:
     for n, t, number, y, low in tiles:  # mindestens zwei Kacheln in einer Reihe, sonst ist die Zahl darunter vielleicht etwas anderes
         if any(o != t and abs(y2 - y) < 0.01 and abs(low2 - low) < 0.01 for _, o, _, y2, low2 in tiles):
             out[n] = (f"{t} {number}", *boxes[n][1:])
+            if not entry:  # über den Kacheln steht „BUY  47,320“: das ist der Einstieg
+                sides = [b for a, c, _, b in boxes if c >= 0.6 and 0 < y - b < 0.06 and re.fullmatch(r"\W*(BUY|SELL|LONG|SHORT)\W*", a)]
+                for k, (u, c, a, b) in enumerate(boxes):
+                    if c >= 0.6 and re.fullmatch(r"[\d.,]{4,}", u) and abs(a - boxes[n][2]) < 0.15 and any(abs(b - s) < 0.01 for s in sides):
+                        out[k] = (f"ENTRY {u}", c, a, b)
     return out
 
 
@@ -481,6 +486,9 @@ def interpret(boxes, symbol: str, aliases: list[str], art: str | None = None, su
 
     text = " ".join(t for t, *_ in boxes)
     if re.search(r"NOT\s*TRIGGERED", text):  # Plan steht im Chart, Einstieg aber noch nicht erreicht
+        return None
+
+    if re.search(r"\bCLOSED\s*AT\s*(STOP|SL|TP|TARGET|PROFIT|ENTRY|BREAK)", text):  # die Tafel zeigt noch den alten, beendeten Trade
         return None
 
     def level(rx):
