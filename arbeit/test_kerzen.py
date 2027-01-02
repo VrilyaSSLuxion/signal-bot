@@ -9,7 +9,7 @@ def bars(sym,tf,n):
 M.mt.candles=bars; asked=[]; M.check=lambda r,s:(asked.append(1),{'status':'fehler'})[1]
 def load(nr,k=-1): return json.load(open([f for f in sorted(glob.glob(Z+'2*.json')) if f'_{nr}_' in f][k],encoding='utf-8'))
 def bot(d,tf):
-    b=M.Bot.__new__(M.Bot); b.live={}; b.basis={}; b.candle_fit={}; b.old_since={}; b.changing=set(); b.streams={'S':dict(nr=d['nr'],timeframe=tf,url='',video='x')}; b._forget=lambda n:None; b.watcher=None; return b
+    b=M.Bot.__new__(M.Bot); b.live={}; b.basis={}; b.candle_basis={}; b.switches={'kerzen':True}; b.candle_fit={}; b.old_since={}; b.changing=set(); b.streams={'S':dict(nr=d['nr'],timeframe=tf,url='',video='x')}; b._forget=lambda n:None; b.watcher=None; return b
 def run(b,d,off,lag=None,shown=True):
     now[:]=[d['ts'],off]; t=d['teile'][0]; img=cv2.imread(d['f'])[40:]; h,w=img.shape[:2]; q=t['q']; part=img[int(q[1]*h):int(q[3]*h),int(q[0]*w):int(q[2]*w)]; r=np.load(Z+t['sym']+'.npy'); pr=r[r[:,0]<=d['ts']][-1,4]
     u=time.time(); x=b._is_live('S',{t['sym']:dict(tf=None,uhr=lag,kurs=pr if shown else None,nah=False,teil=(part,t['boxes']))},{t['sym']:pr},time.time()); return x,b.live['S'].get('art'),round(time.time()-u,2)

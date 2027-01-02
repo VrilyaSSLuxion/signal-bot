@@ -40,6 +40,8 @@ DEFAULTS = {
     "pruefen": 5,                                    # die anderen werden so oft geprüft (Minuten)
     "nachholen": 10,                                 # später entdeckte Signale so viele Minuten lang noch handeln
     "limit": "markt",                                # ist der Kurs schlechter als der Einstieg des Streams: Limit-Order dort
+    "vorher": "markt",                               # Kurs noch nicht am Einstieg: gleich zum Marktpreis | stop = Stop-Order dort
+    "kerzen": True,                                  # Kerzen im Bild mit den echten vergleichen, sonst zählen nur Uhr und Kurs
     "markt_bis": 30,                                 # bei "nah": bis so viel % des Weges zum TP1 noch zum Marktpreis
     "limit_min": 240,                                # so lange bleibt die Limit-Order liegen
     "magic": 251126,                                 # Hauptnummer
@@ -92,6 +94,7 @@ def clean(s: dict) -> dict:
         out[k] = int(_number(s.get(k), k, d[k]))
     out["durchschalten"], way = s.get("durchschalten") is True, s.get("limit")
     out["limit"] = way if way in ("limit", "markt", "nah") else "limit" if way is True else "markt"  # bis V3.1 ein Haken
+    out["vorher"], out["kerzen"] = "stop" if s.get("vorher") == "stop" else "markt", s.get("kerzen") is not False
     out["lot"] = _number(s.get("lot"), "lot", d["lot"])
     lots = s.get("lots") or {"BTCUSD": out["lot"]}  # frühere Einstellung: ein Lot-Wert, damals nur Bitcoin
     out["lots"] = {k: _number(lots.get(k), "lot", v) for k, v in d["lots"].items()}

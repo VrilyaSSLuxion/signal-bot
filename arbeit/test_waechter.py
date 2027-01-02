@@ -4,6 +4,7 @@ from pathlib import Path
 from signalbot import waechter as W
 import signalbot.main as M
 T=[1e9]; W.time=type('t',(),{'time':staticmethod(lambda:T[0])}); W.WATCH_FILE=Path('arbeit/_cf_waechter.json'); W.WATCH_FILE.unlink(missing_ok=True)
+W.brake.step,W.brake.until=0,0.   # eine echte Pause von YouTube darf hier nicht mitspielen
 S={}; L={}; asked=[]
 def check(s,sec=0):
     asked.append(s['nr']); st,t=S[s['nr']]; return s|{'status':st,'info':t,'video':s['url'][-11:],'kanal_id':'UC'+'x'*22}

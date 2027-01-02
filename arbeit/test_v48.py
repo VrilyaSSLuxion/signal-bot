@@ -51,8 +51,8 @@ g.win.destroy()
 saved.clear(); g.setup(); wait(.3)
 for i in range(len(g.QUESTIONS)+1):
     g._page(i); wait(.12); w=g.win; low=max([c.winfo_y()+c.winfo_height() for c in w.winfo_children()[:-1] if c.winfo_ismapped() and c.winfo_y()<w.winfo_height()]+[0]); foot=w.winfo_children()[2]; assert all(c is foot or c.winfo_y()+c.winfo_height()<=foot.winfo_y()+1 for c in w.winfo_children()),(i,'Seite zu lang')
-    if bild and i in (1,4): cv2.imwrite(f'arbeit/diag/v48_einrichtung_{i}.png',shot(win32gui.FindWindow(None,'Einrichtung')))
-g._page(4); g.fields['risiko_usd'].delete(0,'end'); g.fields['risiko_usd'].insert(0,'abc'); assert not g._read() and 'Zahl' in g.error['text']; print(g.error['text'])
+    if bild and i in (2,5): cv2.imwrite(f'arbeit/diag/v48_einrichtung_{i}.png',shot(win32gui.FindWindow(None,'Einrichtung')))
+g._page([q[0] for q in g.QUESTIONS].index('groesse')); g.fields['risiko_usd'].delete(0,'end'); g.fields['risiko_usd'].insert(0,'abc'); assert not g._read() and 'Zahl' in g.error['text']; print(g.error['text'])
 g.fields['risiko_usd'].delete(0,'end'); g.fields['risiko_usd'].insert(0,'75'); assert g._read(); g.new['limit']='nah'; g.new['martingale']=not g.old['martingale']; g._page(len(g.QUESTIONS)); wait(.2); assert not saved
 if bild: cv2.imwrite('arbeit/diag/v48_einrichtung_ende.png',shot(win32gui.FindWindow(None,'Einrichtung')))
 on=x.on; alt=x.mart_since; g.apply(); wait(.2); f,d=[s for s in saved if s[0]==P.SWITCH_FILE][-1]

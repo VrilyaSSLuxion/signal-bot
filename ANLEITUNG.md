@@ -1,4 +1,4 @@
-# Signal-Bot V5.0: Bedienung
+# Signal-Bot V5.1: Bedienung
 
 Der Bot öffnet mehrere YouTube-Signal-Streams, liest die Signale aus den Charts, stimmt sie ab und
 verfolgt sie auf Papier. Orders gibt er nur, wenn du es einschaltest, und nur auf einem Demo-Konto.
@@ -8,7 +8,7 @@ Keine Anlageberatung. Die alte Fassung mit Konzept liegt in `alt/`.
 - Oben auf **„?“** klicken. Dort steht „Was macht was?“ mit Suche. „Zeig mir, wo das ist“ führt direkt zum Feld.
 - **Rundgang:** zeigt auf jedes Feld und erklärt es. Im hellen Feld kannst du wirklich klicken und einstellen. Weiter mit Eingabe oder Pfeil rechts, zurück mit
   Pfeil links, Ende mit Esc. Danach sieht das Fenster aus wie vorher.
-- **Einrichtung:** geht die wichtigsten Einstellungen nacheinander durch. Am Ende siehst du, was sich ändert. Erst „Übernehmen“ speichert es.
+- **Einrichtung mit Bildern:** Fragezeichen oben, dann „Einrichtung“. 14 Fragen, zu jeder Auswahl ein Vorschaubild: Wo steigt der Bot ein, wo liegen Stop-Loss und Ziel, wie groß ist ein Trade? Am Ende siehst du, was sich ändert. Erst „Übernehmen“ speichert.
 
 ## Starten und beenden
 - **Starten:** Doppelklick auf `BOT_STARTEN.bat`. Das Bedienfenster geht auf, der Bot startet und öffnet die Streams.
@@ -21,6 +21,7 @@ Keine Anlageberatung. Die alte Fassung mit Konzept liegt in `alt/`.
 - **Signal übertragen:** In der Spalte „In MT5“ auf „übertragen“ klicken. Das Fenster zeigt den Screenshot und die Werte. Du kannst sie ändern und dann „Zum Marktpreis“ oder „Als Limit-Order“ klicken. Das geht nur, wenn der Bot läuft, und nur auf dem Demo-Konto.
 - **Automatisch oder auf Knopfdruck:** Knopf „Demo-Trades“ oben. AUTOMATISCH = der Bot handelt jedes Signal selbst. AUF KNOPFDRUCK = er meldet nur, du überträgst selbst.
 - **Kurs schon weiter als der Einstieg:** Einstellungen, links, „Kurs schon weiter“. Zur Wahl stehen Limit-Order am Einstieg, sofort zum Marktpreis, oder „nah dran: Markt, sonst Limit“. Ist TP1 schon erreicht, wird immer nur ein Limit gesetzt.
+- **Kurs noch vor dem Einstieg:** Einstellungen, links, „Kurs noch davor“. Entweder sofort zum Marktpreis oder als Stop-Order, die erst beim Einstieg kauft.
 - **Zwei Orders bei einem Signal:** Nennt ein Stream mehrere Ziele, wird der Trade aufgeteilt. Jeder Teil hat sein eigenes Ziel, zusammen ist es ein Trade.
 - **Andere Kurse als im Stream:** Streams zeigen meist Binance, gehandelt wird bei RoboForex. Der Kursausgleich verschiebt Einstieg, SL und TP um genau diesen Unterschied. Im Reiter „Auswertung“ steht, ob das auf Papier besser war.
 - **Martingale-Leitern:** Läuft schon ein Trade, beginnt das nächste Signal auf einer neuen Leiter mit Stufe 1 (normale Größe). Jede Leiter merkt sich ihre Stufe.
@@ -56,6 +57,9 @@ Keine Anlageberatung. Die alte Fassung mit Konzept liegt in `alt/`.
 - **Kurs von jetzt:** Im Fenster mit dem Screenshot stehen rechts der aktuelle Kurs, der Abstand zu Einstieg, Stop-Loss und Take-Profit und ein kleiner Chart, der jede Sekunde nachzieht (M1, M5, M15, H1).
 - **Gruppe „Live-Trading“:** Streams, in denen ein Mensch handelt. Neue Streams dieser Art stehen erst auf „nur Papier“, einschalten unter „Einzelne Streams“.
 - **Silber (XAG):** in den Einstellungen bei „Märkte“ ankreuzen, dann wird es gelesen und gehandelt.
+- **Welches Netz?** Die Kachel „Internet“ nennt das verbundene Netz, zum Beispiel Hausnetz oder Handy. Unter „Zeiten und Internet“ steht, wie schnell jedes Netz zuletzt war.
+- **Spalte „Erkannt an“:** Sie sagt bei jedem Signal, woran der Stream als live erkannt wurde: Kerzen, Uhr, Kurs oder YouTube. Im Fenster mit dem Screenshot steht auch, was nicht ging.
+- **Kerzenvergleich abschalten:** „Zeiten und Internet“, Haken bei „Kerzen vergleichen“ wegnehmen. Dann zählen wie früher nur Uhr und Kurs.
 - **Spalte „Live“:** ✔ Kerzen = die echten Kerzen liegen genau auf denen im Bild, auch die neuesten. Die Uhrzeit im Stream ist dann egal. ✔ Uhr = die Uhr im Bild stimmt. ✔ Kurs = der Kurs im Bild passt zum echten. ? = nichts davon lesbar.
   ✖ alt = die neuesten Kerzen fehlen, oder Uhr und Kurs passen nicht, wahrscheinlich eine Aufzeichnung. Der Stream zählt dann nicht mit. Andere Zeitzonen sind erlaubt.
 - **Reihenfolge und Nummern:** Die Listen sind nach dem Alphabet geordnet. Jeder Stream behält seine feste Nummer, weil sie in der

@@ -21,5 +21,5 @@ x.new_stream(); x.f_url.insert(0,'https://www.youtube.com/watch?v=bJAutNu3o7s');
 x.fill_pool(3); wait(.3); x.f_name.insert('end',' X'); x.f_on.set(False); x.save_stream(); wait(5); print('4',x.f_note['text'],next(s for s in pool.all_streams() if s['nr']==3))
 x.fill_pool(23); wait(.3); x.delete_stream(); print('5',asked,[s['nr'] for s in pool.all_streams()][-3:])
 x.fill_pool(5); wait(.3); x.reload_one(); x.reload_all()
-tab('Vorschau'); wait(14); snap('reiter_vorschau'); x.open_big(15); wait(12); snap('gross',x.big.title()); x.big.destroy()
+tab('Vorschau'); wait(14); snap('reiter_vorschau'); x.open_big(int(max((f for f in P.PREVIEW_DIR.glob('*.png') if f.stem.isdigit()),key=lambda f:f.stat().st_mtime).stem)); wait(12); snap('gross',x.big.title()); x.big.destroy()
 tab('Märkte und Lot'); wait(2); snap('reiter_maerkte'); r.destroy(); copy.unlink()

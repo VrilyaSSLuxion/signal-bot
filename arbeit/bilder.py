@@ -14,6 +14,8 @@ refresh=x.refresh
 def masked():
     refresh()
     for k in ('konto','heute','floating'): x.tiles[k].config(text='verdeckt')
+    for n in re.findall(r'(?:Verbunden mit|Mbit/s): (.+)',x.net_note['text'])[:1]: x.net_note.config(text=re.sub(r'(Verbunden mit: ).*',r'\1Hausnetz (WLAN)',re.sub(r'\nHöchster Wert je Netz.*','',x.net_note['text'])))   # Name des WLANs nicht veröffentlichen
+    x.tile_titles['netz'].config(text='Internet: Hausnetz')
     for w in (x.mart_note,x.example): w.config(text=re.sub(r' (\(|= )[\d.,]+ % vom Konto\)?','',w['text']))   # daraus könnte man den Kontostand ausrechnen
 x.refresh=masked
 def wait(s):

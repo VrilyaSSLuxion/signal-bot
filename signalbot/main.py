@@ -60,6 +60,8 @@ OLD_SECONDS = 180          # geht die Uhr im Stream mehr nach, ist er nicht live
 CANDLE_FRESH = 3           # Minuten: so viel darf im Chart fehlen, dann sind die neuesten Kerzen da
 CANDLE_OLD = 6             # ab so vielen Minuten (und 6 Kerzen) ist das Bild alt
 CANDLE_RETRY = 600         # so lange warten, bis die Kerzen wieder im ganzen Bild gesucht werden
+CANDLE_FINE = 1e-4     # nur wenn ein Bildpunkt höchstens 0,01 % vom Kurs ist, taugen die Kerzen auch für den Kursunterschied
+ORDER_WAYS = ("", "limit", "stop")  # sofort, Limit-Order, Stop-Order
 PRICE_OK = 0.004           # so nah am echten Kurs ist es derselbe Chart. Andere Börsen weichen etwa 0,1 % ab
 PRICE_BAD = 0.006          # weiter weg und trotzdem in Bewegung: vermutlich eine alte Aufzeichnung
 PROBES = 6                 # so oft muss ein Stream auch verkleinert richtig gelesen werden, dann reicht ihm 480p
@@ -133,7 +135,8 @@ class Bot:
         self.info: dict[str, dict] = {}       # Heatmap- und Orderbuch-Streams: nur online oder nicht, der Bot öffnet sie nicht
         self.candle_fit: dict[tuple, dict] = {}  # (Name, Symbol, Zeitebene) -> wo die Kerzen zuletzt im Bild lagen
         self.live: dict[str, dict] = {}       # Name -> ist der Stream wirklich live? Uhr und Kurs im Bild geprüft
-        self.basis: dict[tuple, deque] = {}   # (Stream, Symbol) -> Kursunterschied zum Broker
+        self.basis: dict[tuple, deque] = {}   # (Stream, Symbol) -> Kursunterschied zum Broker, gelesen am laufenden Kurs
+        self.candle_basis: dict[tuple, deque] = {}  # dasselbe aus der Lage der Kerzen, für Streams ohne lesbaren Kurs
         self.quality: dict[str, dict] = read_json(QUALITY_FILE, {})  # Name -> Proben, ob 480p reicht
         self.low: dict[str, float] = {}       # Name -> seit wann auf 480p gestellt
         self.last_probe = 0.0
@@ -770,6 +773,9 @@ class Bot:
                     log.info("%s %s %s: Kerzen erkannt (%.2f, Zufall %.2f), es fehlen %d", name, sym, tf, r["wert"], r["zufall"], r["fehlt"])
                 seen["lage"] = {k: r[k] for k in ("breite", "dy", "size", "zufall")}
                 out.append((r["fehlt"], TF_MINUTES[tf]))
+                if r["fehlt"] <= 1 and r["fein"] < CANDLE_FINE * prices[sym] and abs(r["versatz"]) < PRICE_OK * prices[sym] and (q := mt.bid_ask(sym)):
+                    # Kerzen im MetaTrader zeigen den Verkaufskurs, gerechnet wird überall mit der Mitte
+                    self.candle_basis.setdefault((name, sym), deque(maxlen=15)).append(r["versatz"] + (q[1] - q[0]) / 2)
             elif full:
                 seen["lage"] = None
         return min(out, key=lambda o: o[0] * o[1]) if out else None
@@ -787,15 +793,21 @@ class Bot:
                 if abs(offs[sym]) < PRICE_OK:
                     self.basis.setdefault((name, sym), deque(maxlen=15)).append(prices[sym] - i["kurs"])
         same = any(abs(o) < PRICE_OK for o in offs.values())
-        candles = self._candles(name, info, prices, now)
+        use = self.switches["kerzen"]  # abgeschaltet zählen nur Uhr und Kurs
+        candles = self._candles(name, info, prices, now) if use else None
+        if not use and st["art"] == "Kerzen":
+            st["art"] = ""
         gap = candles[0] * candles[1] if candles else None
         clock_ok = any(abs(v) <= OLD_SECONDS for v in lags)
-        if candles and (gap <= CANDLE_FRESH or candles[0] <= 1):  # die neuesten Kerzen sind da, die Zeitzone im Bild ist egal
+        fresh, old = bool(candles) and (gap <= CANDLE_FRESH or candles[0] <= 1), bool(candles) and candles[0] >= 6 and gap >= CANDLE_OLD
+        st["pruefung"] = {"kerzen": "aus" if not use else "nein" if not candles else "passt" if fresh else "falsch" if old else "unklar",
+                          "uhr": "nein" if not lags else "passt" if clock_ok else "falsch", "kurs": "nein" if not offs else "passt" if same else "falsch"}
+        if fresh:  # die neuesten Kerzen sind da, die Zeitzone im Bild ist egal
             st["schlecht"], st["falsch"] = 0, []
             self.old_since.pop(name, None)
             st |= {"art": "Kerzen", "ts": now, "frisch": gap <= CANDLE_FRESH}
             return True
-        if candles and candles[0] >= 6 and gap >= CANDLE_OLD and not clock_ok:
+        if old and not clock_ok:
             bad, text = True, f"im Bild fehlen die letzten {candles[0]} Kerzen, es ist etwa {gap} Minuten alt"
         elif lags:
             lag = min(lags, key=abs)
@@ -898,8 +910,10 @@ class Bot:
 
     def _offset(self, name: str, sym: str) -> float:
         """Um so viel liegt der Broker über (plus) oder unter dem Kurs des Streams. 0 = unbekannt oder ausgeschaltet."""
-        seen = self.basis.get((name, sym), ())
-        return statistics.median(seen) if self.switches["ausgleich"] and len(seen) >= 3 else 0.0
+        for seen in (self.basis.get((name, sym), ()), self.candle_basis.get((name, sym), ())):
+            if self.switches["ausgleich"] and len(seen) >= 3:
+                return statistics.median(seen)
+        return 0.0
 
     def _read_stream(self, name: str, closed: set[str]) -> None:
         s, now = self.streams[name], time.time()
@@ -973,7 +987,9 @@ class Bot:
                     log.info("%s: Broker liegt %+.6g neben dem Stream, Einstieg, SL und TP verschoben", name, up)
                 if up and sl and tp:
                     self._compare(sym, sig.direction, name, sl, tp, up, now)
-                self._on_signal(Vote(name, s["betreiber"], tf, sym, sig.direction, now, entry, sl, tp, [t + up for t in sig.tps], bild), late)
+                self._on_signal(Vote(name, s["betreiber"], tf, sym, sig.direction, now, entry, sl, tp, [t + up for t in sig.tps], bild,
+                                     {**self.live[name].get("pruefung", {}), "art": self.live[name]["art"], "lesen": sig.kind, "versatz": up,
+                                      "youtube": "passt" if now - s.get("geprueft", 0) < 150 else "nein"}), late)
         self.reads[name] = self.reads.get(name, 0) + 1
         good = any("richtung" in c for c in shown.values())
         if name in self.low and not good and now - self.low[name] > 30 and self.quality.get(name, {}).get("stufe") == 480:
@@ -1029,11 +1045,11 @@ class Bot:
             levels = bool(v.sl and v.tp)
             entry = self._on_decision(Decision(v.symbol, v.direction, v.timeframe, [v.stream], 1.0, v.entry, v.sl, v.tp,
                                        [v.sl] if v.sl else [], [v.tp] if v.tp else [], v.stream,
-                                       [(v.stream, v.sl, v.tp)] if levels else [], {v.stream: v.tps}, v.bild), v.ts, late)
+                                       [(v.stream, v.sl, v.tp)] if levels else [], {v.stream: v.tps}, v.bild, v.erkannt), v.ts, late)
         if entry and entry["demo"]:
             result = f"Demo-Trade offen, {entry['lot']:g} Lot"
         elif entry and entry["status"] == "wartet":
-            result = f"Limit-Order bei {fmt(entry['entry'])}, {entry['lot']:g} Lot"
+            result = f"{'Stop' if entry.get('weg') == 'stop' else 'Limit'}-Order bei {fmt(entry['entry'])}, {entry['lot']:g} Lot"
         elif entry:
             result = "Kein Trade: " + entry.get("hinweis", "nur messen")
         else:
@@ -1054,7 +1070,7 @@ class Bot:
         sl, tp = SLTPBandit.levels(SHADOW_ARM, v.direction, price, a)
         self.trades["shadow"].append({"stream": v.stream, "symbol": v.symbol, "direction": v.direction,
                                       "price": price, "sl": sl, "tp": tp, "ts": time.time()})
-        self._remember("einzel", v.symbol, v.direction, [v.stream], price, sl, tp, SHADOW_ARM)["bild"] = v.bild
+        self._remember("einzel", v.symbol, v.direction, [v.stream], price, sl, tp, SHADOW_ARM).update(bild=v.bild, erkannt=v.erkannt)
 
     def _paper_decision(self, d: Decision) -> None:
         """Jede SL/TP-Variante derselben Abstimmung auf Papier mitlaufen lassen, um sie fair zu vergleichen."""
@@ -1167,15 +1183,15 @@ class Bot:
             return None
         market = price = q[1] if d.direction == "long" else q[0]
         arm, sl, tp = self._levels(d, price, a)
-        way = ""  # leer = sofort, "limit" = Limit-Order am Einstieg des Streams, sonst der Grund für keinen Trade
+        way = ""  # leer = sofort, "limit" oder "stop" = wartende Order am Einstieg des Streams, sonst der Grund für keinen Trade
         if d.entry and abs(d.entry - price) / price <= self.risk["max_entry_deviation"]:
-            if self._wants_limit(d, sum(q) / 2):
-                way, price = "limit", d.entry
+            if way := "limit" if self._wants_limit(d, sum(q) / 2) else "stop" if self._wants_stop(d, q) else "":
+                price = d.entry
                 arm, sl, tp = self._levels(d, price, a)
         if not way and late > 60 * self.switches["nachholen"] and (not d.entry or self.switches["limit"] != "limit"):
             way = f"Signal zu alt (bis {late / 60:.0f} min)"
         goals = self._targets(d, arm, sl, tp, price, q[1] - q[0])
-        if late and way in ("", "limit") and (hit := self._over(d, sum(q) / 2, sl, goals[-1], late)):
+        if late and way in ORDER_WAYS and (hit := self._over(d, sum(q) / 2, sl, goals[-1], late)):
             way = f"{hit} war schon erreicht"
         append_jsonl(SIGNALS_LOG, {"abstimmung": vars(d), "ts": now, "mt5_ts": mt.server_time(d.symbol),
                                    "preis": price, "variante": arm, "sl": sl, "tp": tp})
@@ -1190,16 +1206,16 @@ class Bot:
         if late <= 600:  # beim Durchschalten sind Signale ein paar Minuten alt, auf Papier zählt ohnehin der Kurs von jetzt
             self._paper_decision(d)  # läuft immer mit, daraus lernt der Bot
         entry = self._remember("gemeinsam", d.symbol, d.direction, d.streams, price, sl, tp, arm)
-        entry["bild"] = d.bild
+        entry |= {"bild": d.bild, "erkannt": d.erkannt}
         if len(goals) > 1:
             entry["tps"] = goals
-        if way not in ("", "limit"):
+        if way not in ORDER_WAYS:
             entry["hinweis"] = way
             entry |= {"status": "ausgelassen", "ende": now}  # auch auf Papier nicht verfolgen, der Verlauf ist schon bekannt
             log.info("%s: %s übersprungen", way, d.symbol)
         else:
-            self._execute(d, price, arm, sl, goals, entry, market if way else None)
-            if way and entry["status"] == "läuft":  # Limit nicht gesetzt: auf Papier gäbe es keinen ehrlichen Einstieg
+            self._execute(d, price, arm, sl, goals, entry, market if way else None, way)
+            if way and entry["status"] == "läuft":  # Order nicht gesetzt: auf Papier gäbe es keinen ehrlichen Einstieg
                 entry |= {"status": "ausgelassen", "ende": now}
         return entry
 
@@ -1226,6 +1242,11 @@ class Bot:
         if mode == "limit" or (d.tp and sign * (mid - d.tp) >= 0):  # TP1 ist schon erreicht: jetzt nicht mehr hinterherlaufen
             return True
         return mode == "nah" and bool(d.tp) and (mid - d.entry) / (d.tp - d.entry) > self.switches["markt_bis"] / 100
+
+    def _wants_stop(self, d: Decision, q: tuple[float, float]) -> bool:
+        """Der Kurs ist noch nicht am Einstieg des Streams: dort eine Stop-Order? Weniger als einen Spread davor lohnt das Warten nicht."""
+        gap = d.entry - q[1] if d.direction == "long" else q[0] - d.entry
+        return self.switches["vorher"] == "stop" and gap > q[1] - q[0]
 
     def _targets(self, d: Decision, arm: str, sl: float, tp: float, price: float, spread: float) -> list[float]:
         """Alle Take-Profits, auf die die Position verteilt wird. Nur wenn SL und TP genau vom Stream kommen."""
@@ -1267,8 +1288,8 @@ class Bot:
     def _tickets(t: dict) -> list[int]:
         return [p["position"] for p in t.get("teile", [t])]
 
-    def _execute(self, d: Decision, price: float, arm: str, sl: float, goals: list[float], entry: dict, market: float | None = None) -> None:
-        """market gesetzt = Limit-Order bei price, der Kurs steht gerade bei market."""
+    def _execute(self, d: Decision, price: float, arm: str, sl: float, goals: list[float], entry: dict, market: float | None = None, way: str = "limit") -> None:
+        """market gesetzt = wartende Order (way: limit oder stop) bei price, der Kurs steht gerade bei market."""
         if not self.cfg["trading"]["enabled"]:
             log.info("Messmodus: %s %s wird nur auf Papier verfolgt", d.direction, d.symbol)
             return
@@ -1323,7 +1344,7 @@ class Bot:
         magic = trade_magic(self.switches, self._nr(lead))
         ladder, step, lot, risk = self._trade_size(d, abs(price - sl))
         if market is not None:
-            self._place_limit(d, price, arm, sl, goals, entry, magic, ladder, step, lot, risk)
+            self._place_limit(d, price, arm, sl, goals, entry, magic, ladder, step, lot, risk, way)
             return
         self._place_market(d, price, arm, sl, goals, entry, magic, ladder, step, lot, risk)
 
@@ -1446,7 +1467,7 @@ class Bot:
             mt.cancel_order(p["order"])
 
     def _check_limits(self) -> None:
-        """Limit-Orders: ausgeführt -> normaler Trade. Abgelaufen, TP schon erreicht oder Handelszeit vorbei -> weg."""
+        """Limit- und Stop-Orders: ausgeführt -> normaler Trade. Abgelaufen, TP schon erreicht oder Handelszeit vorbei -> weg."""
         waiting = []
         for t in self.trades["limit"]:
             parts = t.get("teile", [t])
@@ -1472,6 +1493,8 @@ class Bot:
                 last = parts[-1].get("tp", t["tp"])  # erst wenn auch das letzte Ziel erreicht ist, ist das Signal vorbei
                 if "wartet" in names and q and sign * ((q[0] if sign > 0 else q[1]) - last) >= 0:
                     self._cancel_limit(t, "TP schon erreicht")
+                elif "wartet" in names and q and t.get("weg") == "stop" and sign * ((q[0] if sign > 0 else q[1]) - t["sl"]) <= 0:
+                    self._cancel_limit(t, "SL schon erreicht")  # der Kurs ist ohne Einstieg in die falsche Richtung gelaufen
                 elif "wartet" in names and not in_hours(self.switches):
                     self._cancel_limit(t, "Handelszeit vorbei")
         self.trades["limit"] = waiting

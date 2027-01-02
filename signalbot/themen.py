@@ -200,11 +200,16 @@ TOPICS = (
           "•  Limit-Order am Einstieg: Er wartet, bis der Kurs zurückkommt. Du bekommst den Preis aus dem Stream, verpasst aber Trades, wenn der Kurs nicht zurückkommt.\n"
           "•  Sofort zum Marktpreis: Er steigt gleich ein. Du bist immer dabei, aber zum schlechteren Preis.\n"
           "•  Nah dran: Ist erst ein kleiner Teil des Weges bis Take-Profit 1 geschafft, kauft er sofort, sonst wartet er mit Limit. Die Prozentzahl daneben ist die Grenze.\n\n"
-          "Ist Take-Profit 1 schon erreicht, nimmt er immer die Limit-Order. Ist der Kurs günstiger als im Stream, steigt er immer sofort ein. Die Zeichnung zeigt einen Kauf (Long), bei Short ist alles gespiegelt.",
+          "Ist Take-Profit 1 schon erreicht, nimmt er immer die Limit-Order. Die Zeichnung zeigt einen Kauf (Long), bei Short ist alles gespiegelt.",
           tab=S, find=row(S, "Kurs schon weiter"), now=lambda p: p.limit.get() + (f", Grenze {p.entries['markt_bis'].get()} %" if p.limit.get().startswith("nah") else ""),
           art=_late_now, short=True),
+    Topic("davor", "Signale", "Kurs noch davor: Stop-Order oder Markt?",
+          "Manchmal ist der Kurs noch gar nicht am Einstieg des Streams. Bei einem Kauf steht er dann tiefer.\n\n"
+          "•  Sofort zum Marktpreis: Er steigt gleich ein, günstiger als im Stream.\n"
+          "•  Stop-Order am Einstieg: Er wartet, bis der Kurs den Einstieg wirklich erreicht. Läuft der Kurs vorher zum Stop-Loss, wird die Order gelöscht.",
+          tab=S, find=row(S, "Kurs noch davor"), now=lambda p: p.before_entry.get()),
     Topic("wartet", "Signale", "Was heißt „Limit-Order wartet“?",
-          "Die Order liegt schon beim Broker, aber es ist noch kein Trade. Erst wenn der Kurs den Einstieg erreicht, wird sie ausgeführt.\n\n"
+          "Die Order (Limit oder Stop) liegt schon beim Broker, aber es ist noch kein Trade. Erst wenn der Kurs den Einstieg erreicht, wird sie ausgeführt.\n\n"
           "Der Bot löscht sie, wenn die Zeit um ist, der Stream die Richtung wechselt oder der Kurs das letzte Ziel ohne dich erreicht hat. "
           "Wie lange sie liegen bleibt, stellst du hier ein.",
           tab=Z, find=row(Z, "Limit-Order"), now=lambda p: f"{p.entries['limit_min'].get()} Minuten", short=True),
@@ -245,7 +250,7 @@ TOPICS = (
           "Alle Teile zusammen riskieren nur den eingestellten Betrag.",
           tab=S, find=row(S, "Bei TP1, TP2, TP3"), now=lambda p: p.parts.get(), art=_goals_now, short=True),
     Topic("ausgleich", "Stop-Loss und Take-Profit", "Kursunterschied ausgleichen",
-          "Streams zeigen oft Kurse einer anderen Börse, zum Beispiel Binance. AN: Der Bot misst den Unterschied zu deinem Broker und verschiebt Einstieg, SL und TP darum. "
+          "Streams zeigen oft Kurse einer anderen Börse, zum Beispiel Binance. AN: Der Bot misst den Unterschied zu deinem Broker am Kurs im Bild, und wenn dort keiner steht, an den Kerzen. Einstieg, SL und TP verschiebt er darum. "
           "AUS: genau die Zahlen aus dem Stream.",
           tab=S, find=row(S, "Kursunterschied"), now=lambda p: yes(p.adjust)),
     # ---------- Größe ----------
@@ -286,6 +291,15 @@ TOPICS = (
           "Beim Durchschalten entdeckt der Bot ein Signal manchmal erst später. „Signal gilt noch“ sagt, wie alt es sein darf, wenn der Stream keinen Einstieg nennt.\n\n"
           "War der Stop-Loss oder das letzte Ziel schon erreicht, lässt er es immer aus.",
           tab=Z, find=row(Z, "Signal gilt noch"), now=lambda p: f"{p.entries['nachholen'].get()} Minuten"),
+    Topic("kerzen", "Weitere Reiter", "Ist der Stream wirklich live?",
+          "AN: Der Bot vergleicht das Kerzenmuster im Bild mit den echten Kerzen. So erkennt er alte Aufzeichnungen, egal welche Zeitzone oder Börse im Bild steht. "
+          "Geht das bei einem Stream nicht, zählen weiter die Uhr und der Kurs im Bild.\n\nAUS: Es zählen nur Uhr und Kurs.\n\n"
+          "Woran ein Signal erkannt wurde, steht bei „Trades und Signale“ in der Spalte „Erkannt an“.",
+          tab=Z, find=row(Z, "Kerzen vergleichen"), now=lambda p: yes(p.candles)),
+    Topic("internet", "Weitere Reiter", "Internet: Welches Netz ist verbunden?",
+          "Oben in der Kachel „Internet“ steht der Name des Netzes, zum Beispiel dein Hausnetz oder dein Handy. Hier steht auch, wie schnell es in den letzten 24 Stunden war, "
+          "je Netz für sich, und für wie viele Streams das ungefähr reicht.",
+          tab=Z, find=lambda p: [p.net_note], now=lambda p: p.net_name or "unbekannt"),
     Topic("bearbeiten", "Weitere Reiter", "Streams bearbeiten",
           "Hier fügst du neue Streams hinzu: „+ Neuer Stream“, Link einfügen, Markt wählen, „Speichern“. Der Haken in der Spalte „An“ schaltet einen Stream aus und wieder ein.",
           tab=E, find=whole(E), short=True),

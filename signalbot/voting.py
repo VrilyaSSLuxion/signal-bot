@@ -25,6 +25,7 @@ class Vote:
     tp: float | None = None
     tps: list[float] = field(default_factory=list)     # alle Take-Profits des Streams
     bild: str = ""                                     # Screenshot
+    erkannt: dict = field(default_factory=dict)        # woran der Stream als live erkannt wurde und woraus das Signal gelesen ist
 
 
 @dataclass
@@ -43,6 +44,7 @@ class Decision:
     pairs: list[tuple] = field(default_factory=list)   # (Stream, SL, TP1) der zustimmenden, bester Stream zuerst
     targets: dict[str, list[float]] = field(default_factory=dict)  # Stream -> alle seine Take-Profits
     bild: str = ""
+    erkannt: dict = field(default_factory=dict)
 
 
 class SignalTracker:
@@ -223,5 +225,6 @@ class Voting:
                                 [(v.stream, v.sl, v.tp) for v in
                                  sorted(pro, key=lambda v: (-weights[v.stream], -v.ts)) if v.sl and v.tp],
                                 {v.stream: v.tps for v in pro if v.tps},
-                                min(pro, key=lambda v: (-weights[v.stream], -v.ts)).bild)
+                                min(pro, key=lambda v: (-weights[v.stream], -v.ts)).bild,
+                                min(pro, key=lambda v: (-weights[v.stream], -v.ts)).erkannt)
         return None

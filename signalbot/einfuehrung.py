@@ -4,14 +4,19 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import ttk
 
+from PIL import ImageTk
+
 from .bild import button
 from .common import STATE_DIR, read_json, write_json
-from .levels import DEFAULTS, LIMITS, TP_SPLITS
+from .levels import DEFAULTS, LIMITS, coin
 from .stil import BG, CARD, DIM, EDGE, FONT, GOLD, GREEN, HEAD, LINE, RED, TEXT, paint
-from .themen import BY_KEY, TOPICS, Topic, canvas, draw_goals, draw_ladder, draw_late, page
+from .themen import BY_KEY, TOPICS, Topic, canvas, page
+from .vorschau import draw, market
 
 SEEN_FILE = STATE_DIR / "einfuehrung.json"   # damit die Begrüßung nur einmal kommt
 HOLE = "#010203"                             # diese Farbe ist im Schleier durchsichtig, der Klick geht durch
+WIDE, TALL = 1040, 640                       # Fenster der Einrichtung
+FRACTIONS = ("risiko_usd", "risiko", "crv", "atr.sl", "atr.tp", "prozent.sl", "prozent.tp")  # hier sind Kommazahlen erlaubt
 
 
 class Guide:
@@ -55,9 +60,9 @@ class Guide:
         box = tk.Frame(w, bg=BG)
         box.pack(fill="both", expand=True, padx=20, pady=14)
         short = sum(t.short for t in TOPICS)
-        for title, under, cmd in (("Kurzer Rundgang", f"Das Wichtigste in {short} Schritten", lambda: self.tour(short=True)),
-                                  ("Ganzer Rundgang", f"Jede Funktion, {len(TOPICS)} Schritte", self.tour),
-                                  ("Einrichtung", "Die wichtigsten Einstellungen nacheinander durchgehen", self.setup)):
+        for title, under, cmd in (("Einrichtung mit Bildern", "Frage für Frage einstellen, wie du es haben willst. Zu jeder Auswahl siehst du ein Vorschaubild.", self.setup),
+                                  ("Kurzer Rundgang", f"Das Wichtigste in {short} Schritten", lambda: self.tour(short=True)),
+                                  ("Ganzer Rundgang", f"Jede Funktion, {len(TOPICS)} Schritte", self.tour)):
             self._card(box, title, under, False, cmd).pack(fill="x", pady=4, padx=6)
         button(w, "Später", w.destroy).pack(side="right", padx=26, pady=(0, 16))
         tk.Label(w, text="Das alles findest du jederzeit oben beim Fragezeichen.", bg=BG, fg=DIM, font=(FONT, 9)).pack(side="left", padx=26, pady=(0, 16))
@@ -319,37 +324,60 @@ class Guide:
 
     # ---------- Einrichtung ----------
     def setup(self) -> None:
-        """Fragt die wichtigsten Einstellungen ab. Gespeichert wird erst am Ende mit „Übernehmen“."""
+        """Fragt die wichtigsten Einstellungen ab, zu jeder Auswahl ein Bild. Gespeichert wird erst am Ende mit „Übernehmen“."""
         from . import panel as P  # erst hier, panel lädt dieses Modul
         self.end()
         p = self.p
 
         def turn(d):
             return {v: k for k, v in d.items()}
-        self.names = {"min_streams": turn(P.TRIGGERS), "limit": turn(P.LATE), "sl_tp": turn(P.MODES), "tp_teile": turn(P.TP_PARTS), "groesse": turn(P.SIZES),
-                      "mehrfach": {True: "ja", False: "nein"}, "martingale": {True: "an", False: "aus"}, "melden": {True: "ja", False: "nein"}}
-        self.old = {"min_streams": P.TRIGGERS[p.trigger.get()], "limit": P.LATE[p.limit.get()], "sl_tp": P.MODES[p.mode.get()], "tp_teile": P.TP_PARTS[p.parts.get()],
-                    "groesse": P.SIZES[p.size.get()], "mehrfach": p.multi.get(), "martingale": p.mart.get(), "melden": p.alert.get(),
-                    **{k: p.entries[k].get() for k in ("markt_bis", "limit_min", "risiko_usd", "risiko", "max_trades")}}
+        yes_no = {True: "ja", False: "nein"}
+        self.names = {"min_streams": turn(P.TRIGGERS), "limit": turn(P.LATE), "vorher": turn(P.BEFORE), "sl_tp": turn(P.MODES), "tp_regel": turn(P.TP_RULES), "tp_teile": turn(P.TP_PARTS),
+                      "groesse": turn(P.SIZES), "mehrfach": yes_no, "ausgleich": yes_no, "ea_handeln": yes_no, "kerzen": yes_no, "melden": yes_no, "martingale": {True: "an", False: "aus"}}
+        self.old = {"min_streams": P.TRIGGERS[p.trigger.get()], "limit": P.LATE[p.limit.get()], "vorher": P.BEFORE[p.before_entry.get()], "sl_tp": P.MODES[p.mode.get()],
+                    "tp_regel": P.TP_RULES[p.tp_rule.get()], "tp_teile": P.TP_PARTS[p.parts.get()], "groesse": P.SIZES[p.size.get()],
+                    "symbole": tuple(k for k, v in p.markets.items() if v.get()),
+                    **{k: var.get() for k, var in self._switches().items()},
+                    **{k: p.entries[k].get() for k in ("markt_bis", "limit_min", "risiko_usd", "risiko", "max_trades", "crv", "atr.sl", "atr.tp", "prozent.sl", "prozent.tp")}}
         self.new = dict(self.old)
-        self._window("Einrichtung", 760, 680)
+        self._window("Einrichtung", WIDE, TALL)
         self._page(0)
 
+    def _switches(self) -> dict[str, tk.BooleanVar]:
+        p = self.p
+        return {"mehrfach": p.multi, "martingale": p.mart, "melden": p.alert, "ausgleich": p.adjust, "ea_handeln": p.ea_trade, "kerzen": p.candles}
+
+    # (Schlüssel, Frage, Erklärung, ((Wert, Name, Text), ...), ((Zahlenfeld, davor, dahinter, nur bei diesen Werten), ...))
     QUESTIONS = (
-        ("min_streams", "Wann soll ein Signal zählen?", "", (
+        ("symbole", "Welche Märkte soll der Bot handeln?", "Klick an, was er lesen und handeln soll. Gold und Silber sind am Wochenende geschlossen.", (), ()),
+        ("min_streams", "Wann soll ein Signal zählen?", "Mehrere Streams vom selben Betreiber zählen nur einmal.", (
             (1, "Jeder Stream einzeln", "Jedes neue Signal wird ein Trade. Viele Trades."),
-            (2, "Mindestens 2 Streams einig", "Zwei verschiedene Betreiber müssen kurz nacheinander dieselbe Richtung melden."),
+            (2, "Mindestens 2 Streams einig", "Zwei Betreiber müssen kurz nacheinander dieselbe Richtung melden."),
             (3, "Mindestens 3 Streams einig", "Noch strenger, noch weniger Trades. Bis 6 geht es in den Einstellungen.")), ()),
-        ("limit", "Der Kurs ist schon weiter als im Stream. Und jetzt?", "Bis der Bot ein Signal liest, ist der Kurs oft schon am Einstieg vorbei.", (
+        ("limit", "Einstieg: Der Kurs ist schon weiter als im Stream. Und jetzt?", "Bis der Bot ein Signal liest, ist der Kurs oft schon am Einstieg vorbei. Die Bilder zeigen einen Kauf, bei Short ist alles gespiegelt.", (
             ("limit", "Limit-Order am Einstieg", "Warten, bis der Kurs zurückkommt. Guter Preis, aber mancher Trade kommt nie zustande."),
             ("markt", "Sofort zum Marktpreis", "Gleich einsteigen. Immer dabei, aber teurer als im Stream."),
             ("nah", "Nah dran: Markt, sonst Limit", "Sofort, solange der Kurs noch nah am Einstieg ist. Sonst warten.")),
-         (("markt_bis", "Grenze für „nah dran“", "% des Weges bis Take-Profit 1"), ("limit_min", "Eine Limit-Order bleibt", "Minuten liegen"))),
-        ("sl_tp", "Woher kommen Stop-Loss und Take-Profit?", "", (
+         (("markt_bis", "Grenze für „nah dran“", "% des Weges bis Take-Profit 1", ("nah",)), ("limit_min", "Eine wartende Order bleibt", "Minuten liegen", ("limit", "nah")))),
+        ("vorher", "Einstieg: Der Kurs ist noch nicht am Einstieg. Und jetzt?", "Der Stream will zum Beispiel erst kaufen, wenn der Kurs höher steht als jetzt.", (
+            ("markt", "Sofort zum Marktpreis", "Gleich einsteigen, günstiger als im Stream. Der Kurs kann aber auch noch in die falsche Richtung laufen."),
+            ("stop", "Stop-Order am Einstieg", "Warten, bis der Kurs den Einstieg wirklich erreicht. Läuft er vorher zum Stop-Loss, gibt es keinen Trade.")),
+         (("limit_min", "Eine wartende Order bleibt", "Minuten liegen", ("stop",)),)),
+        ("ausgleich", "Der Stream zeigt andere Kurse als dein Broker. Anpassen?", "Viele Streams zeigen Binance oder eine andere Börse. Den Unterschied misst der Bot am Kurs und an den Kerzen im Bild, der Name der Börse ist egal.", (
+            (True, "Ja, an meinen Broker anpassen", "Einstieg, Stop-Loss und Take-Profit wandern um den gemessenen Unterschied mit."),
+            (False, "Nein, genau wie im Stream", "Die Zahlen bleiben, wie sie sind, auch wenn dein Broker etwas höher oder tiefer steht.")), ()),
+        ("sl_tp", "Wo sollen Stop-Loss und Take-Profit liegen?", "", (
             ("stream", "Genau vom Stream, sonst Bot", "Die Zahlen aus dem Stream. Fehlen sie, rechnet der Bot selbst."),
             ("bot", "Bot lernt selbst (ATR)", "Abstand nach der üblichen Kerzengröße. Der Bot probiert auf Papier aus, was besser läuft."),
-            ("atr", "Meine ATR-Werte", "Deine eigenen Abstände in Kerzengrößen, aus den Einstellungen."),
-            ("prozent", "Meine Prozent-Werte", "Fester Abstand in Prozent vom Kurs, aus den Einstellungen.")), ()),
+            ("atr", "Meine ATR-Werte", "Deine eigenen Abstände, gemessen in Kerzengrößen."),
+            ("prozent", "Meine Prozent-Werte", "Fester Abstand in Prozent vom Kurs.")),
+         (("atr.sl", "Stop-Loss", "x Kerzengröße", ("atr",)), ("atr.tp", "Take-Profit", "x Kerzengröße", ("atr",)),
+          ("prozent.sl", "Stop-Loss", "% vom Kurs", ("prozent",)), ("prozent.tp", "Take-Profit", "% vom Kurs", ("prozent",)))),
+        ("tp_regel", "Wie weit soll das Ziel mindestens weg sein?", "Chance-Risiko 1 : 1,5 heißt: Das Ziel ist anderthalbmal so weit weg wie der Stop-Loss.", (
+            ("stream", "So lassen", "Das Ziel bleibt dort, wo es nach der letzten Frage liegt."),
+            ("fest", "Immer genau dieses Verhältnis", "Der Bot setzt das Ziel selbst, das Ziel vom Stream zählt nicht."),
+            ("mindestens", "Mindestens dieses Verhältnis", "Nur wenn das Ziel zu nah ist, schiebt der Bot es weiter weg.")),
+         (("crv", "Chance-Risiko  1 :", "so viel mal so weit weg wie der Stop-Loss", ("fest", "mindestens")),)),
         ("tp_teile", "Der Stream nennt mehrere Ziele. Wie aufteilen?", "An jedem Ziel wird ein Teil mit Gewinn geschlossen.", (
             ("drittel", "Je ein Drittel", "Gleichmäßig auf alle drei Ziele."),
             ("70", "70 %, 15 %, 15 %", "Das meiste schon beim ersten Ziel."),
@@ -359,7 +387,7 @@ class Guide:
             ("usd", "Festes Risiko in USD", "Jeder Trade riskiert denselben Betrag."),
             ("risiko", "Risiko in % vom Konto", "Der Betrag wächst und schrumpft mit dem Konto."),
             ("lot", "Feste Lotgröße", "Deine Werte aus „Märkte und Lot“. Der Verlust ist jedes Mal verschieden.")),
-         (("risiko_usd", "Festes Risiko", "USD je Trade"), ("risiko", "Risiko", "% vom Konto je Trade"), ("max_trades", "Höchstens", "Trades zugleich"))),
+         (("risiko_usd", "Festes Risiko", "USD je Trade", ("usd",)), ("risiko", "Risiko", "% vom Konto je Trade", ("risiko",)), ("max_trades", "Höchstens", "Trades zugleich", ()))),
         ("mehrfach", "Neues Signal, aber vom selben Stream läuft schon ein Trade?", "", (
             (True, "Auch handeln", "Beide Trades laufen nebeneinander. Das Risiko verdoppelt sich dann."),
             (False, "Auslassen", "Je Stream und Markt immer nur ein Trade.")), ()),
@@ -367,80 +395,135 @@ class Guide:
          "Vorsicht: Das bringt viele kleine Gewinne, aber eine Pechsträhne wird sehr teuer. Faktor und Grenzen stehen in den Einstellungen.", (
              (False, "Nein, immer gleich groß", "Jeder Trade hat die normale Größe."),
              (True, "Ja, nach Verlust größer", "Der nächste Trade dieses Streams wird größer, nach einem Gewinn wieder normal.")), ()),
-        ("melden", "Bei jedem neuen Signal ein kleines Fenster zeigen?", "Es kommt rechts unten, mit Knöpfen für das Bild und für YouTube.", (
-            (True, "Ja", ""), (False, "Nein", "Nachlesen kannst du alles oben unter „Meldungen“.")), ()),
+        ("ea_handeln", "Trades von fremden Trading-Bots mithandeln?", "Manche Streams zeigen keinen Indikator, sondern die Trades eines fremden Trading-Bots.", (
+            (True, "Ja, mithandeln", "Ihre Trades kommen auch auf dein Demo-Konto."),
+            (False, "Nein, nur auf Papier", "Der Bot rechnet nur mit, damit du siehst, ob es sich lohnt.")), ()),
+        ("kerzen", "Woran soll der Bot erkennen, dass ein Stream wirklich live ist?", "Manche Streams zeigen alte Aufzeichnungen. Die sollen nicht gehandelt werden.", (
+            (True, "Kerzen, Uhr und Kurs", "Zuerst vergleicht er das Kerzenmuster mit den echten Kerzen. Geht das nicht, zählen Uhr und Kurs."),
+            (False, "Nur Uhr und Kurs", "So wie früher. Streams ohne Uhr und ohne Kurs im Bild gelten dann als unsicher.")), ()),
+        ("melden", "Bei jedem neuen Signal ein kleines Fenster zeigen?", "", (
+            (True, "Ja", "Es kommt rechts unten, mit Knöpfen für das Bild und für YouTube."),
+            (False, "Nein", "Nachlesen kannst du alles oben unter „Meldungen“.")), ()),
     )
 
     def _page(self, i: int) -> None:
         w, n = self.win, len(self.QUESTIONS) + 1
         for c in w.winfo_children():
             c.destroy()
-        self.fields = {}
-        tk.Label(w, text=f"Schritt {i + 1} von {n}", bg=BG, fg=DIM, font=(FONT, 9)).pack(anchor="w", padx=26, pady=(16, 2))
-        bar = tk.Canvas(w, width=708, height=6, bg=LINE, highlightthickness=0)
+        self.fields, self.pictures = {}, []
+        tk.Label(w, text=f"Schritt {i + 1} von {n}", bg=BG, fg=DIM, font=(FONT, 9)).pack(anchor="w", padx=26, pady=(14, 2))
+        bar = tk.Canvas(w, width=WIDE - 52, height=6, bg=LINE, highlightthickness=0)
         bar.pack(anchor="w", padx=26)
-        bar.create_rectangle(0, 0, 708 * (i + 1) / n, 6, fill=GOLD, outline="")
+        bar.create_rectangle(0, 0, (WIDE - 52) * (i + 1) / n, 6, fill=GOLD, outline="")
         foot = tk.Frame(w, bg=BG)
-        foot.pack(side="bottom", fill="x", padx=26, pady=16)
+        foot.pack(side="bottom", fill="x", padx=26, pady=14)
         self.error = tk.Label(foot, bg=BG, fg=RED, font=(FONT, 10, "bold"))
         self.error.pack(side="left")
         if i == n - 1:
             return self._summary(foot, i)
         key, title, under, options, fields = self.QUESTIONS[i]
-        tk.Label(w, text=title, bg=BG, fg=GOLD, font=(FONT, 15, "bold"), anchor="w", justify="left", wraplength=700).pack(fill="x", padx=26, pady=(12, 2))
+        tk.Label(w, text=title, bg=BG, fg=GOLD, font=(FONT, 16, "bold"), anchor="w", justify="left", wraplength=WIDE - 60).pack(fill="x", padx=26, pady=(10, 0))
         if under:
-            tk.Label(w, text=under, bg=BG, fg=TEXT, font=(FONT, 10), anchor="w", justify="left", wraplength=700).pack(fill="x", padx=26, pady=(0, 4))
+            tk.Label(w, text=under, bg=BG, fg=TEXT, font=(FONT, 10), anchor="w", justify="left", wraplength=WIDE - 60).pack(fill="x", padx=26, pady=(2, 0))
+        box = tk.Frame(w, bg=BG)
+        box.pack(padx=20, pady=(10, 0))
 
         def choose(v):
-            if self._read():
+            if key == "symbole":  # mehrere auf einmal
+                have = self.new[key]
+                self.new[key] = tuple(x for x in self.p.markets if (x in have) != (x == v))
+            elif self._read():
                 self.new[key] = v
-                self._page(i)
-        for value, name, text in options:
-            extra = "  (Standard)" if value == (DEFAULTS[key]["an"] if key == "martingale" else DEFAULTS[key]) else ""
-            self._card(w, name + extra, text, self.new[key] == value, lambda v=value: choose(v)).pack(fill="x", padx=26, pady=4)
-        if self.new[key] not in [o[0] for o in options]:
+            else:
+                return
+            self._page(i)
+        if key == "symbole":
+            for k, sym in enumerate(self.p.markets):
+                self._tile(box, lambda sym=sym: market(sym, sym in self.new[key]), coin(sym), "", sym in self.new[key], lambda v=sym: choose(v)).grid(row=k // 4, column=k % 4, padx=6, pady=6, sticky="nsew")
+        cols, scale = {2: (2, 1.5), 4: (2, 1.0)}.get(len(options), (3, 1.0))
+        for k, (value, name, text) in enumerate(options):
+            usual = value == (DEFAULTS[key]["an"] if key == "martingale" else DEFAULTS[key])
+            self._tile(box, lambda v=value: draw(key, v, self.new, scale), name + ("  (Standard)" if usual else ""), text, self.new[key] == value, lambda v=value: choose(v),
+                       side=len(options) == 4, wide=456 if scale > 1 else 304).grid(row=k // cols, column=k % cols, padx=6, pady=6, sticky="nsew")
+        if options and self.new[key] not in [o[0] for o in options]:
             tk.Label(w, text=f"Jetzt eingestellt: {self.names[key][self.new[key]]}", bg=BG, fg=GREEN, font=(FONT, 10, "bold")).pack(anchor="w", padx=26, pady=4)
-        for name, before, after in fields:
-            line = tk.Frame(w, bg=BG)
-            line.pack(anchor="w", padx=26, pady=(6, 0))
-            tk.Label(line, text=before, bg=BG, fg=TEXT, font=(FONT, 10), width=22, anchor="w").pack(side="left")
+        rows = tk.Frame(w, bg=BG)
+        rows.pack(anchor="w", padx=26, pady=(8, 0))
+        for name, before, after, only in fields:
+            if only and self.new[key] not in only:
+                continue
+            line = tk.Frame(rows, bg=BG)
+            line.pack(anchor="w", pady=2)
+            tk.Label(line, text=before, bg=BG, fg=TEXT, font=(FONT, 10), width=24, anchor="w").pack(side="left")
             e = tk.Entry(line, width=8, bg=LINE, fg=TEXT, insertbackground=TEXT, relief="flat", font=(FONT, 11), justify="center")
             e.insert(0, self.new[name])
             e.pack(side="left", padx=6, ipady=3)
+            e.bind("<KeyRelease>", lambda _: self._read(quiet=True) and self._redraw())
             tk.Label(line, text=after, bg=BG, fg=DIM, font=(FONT, 10)).pack(side="left")
             self.fields[name] = e
-        draw = {"limit": lambda c: draw_late(c, self.new["limit"], float(self.new["markt_bis"].replace(",", "."))),
-                "tp_teile": lambda c: draw_goals(c, TP_SPLITS[self.new["tp_teile"]]),
-                "martingale": lambda c: draw_ladder(c, on=self.new["martingale"])}.get(key)
-        if draw:
-            c = canvas(w)
-            c.pack(anchor="w", padx=26, pady=(12, 0))
-            draw(c)
         button(foot, "Weiter  →", lambda: self._read() and self._page(i + 1), GOLD).pack(side="right")
         if i:
             button(foot, "←  Zurück", lambda: self._read() and self._page(i - 1)).pack(side="right", padx=8)
+        if self.new != self.old:
+            button(foot, "Zum Ende", lambda: self._read() and self._page(n - 1)).pack(side="right", padx=8)
         button(foot, "Abbrechen", w.destroy).pack(side="right", padx=8)
 
-    def _read(self) -> bool:
-        """Zahlenfelder der Seite übernehmen, falls gültig."""
+    def _tile(self, parent, picture, title: str, text: str, on: bool, cmd, side: bool = False, wide: int = 304) -> tk.Frame:
+        """Auswahlkarte mit Vorschaubild, wie bei den Karten auf GitHub. side = Text rechts neben dem Bild."""
+        f = tk.Frame(parent, bg=HEAD if on else CARD, highlightthickness=3, highlightbackground=GOLD if on else EDGE, cursor="hand2")
+        pic = tk.Label(f, bg=f["bg"], bd=0)
+        pic.pack(side="left" if side else "top", padx=4, pady=4)
+        words = tk.Frame(f, bg=f["bg"])
+        words.pack(side="left" if side else "top", fill="both", expand=True, padx=(8, 8), pady=(8 if side else 0, 6))
+        room = 148 if side else wide - 12
+        a = tk.Label(words, text=("✔  " if on else "") + title, bg=f["bg"], fg=GOLD if on else TEXT, font=(FONT, 11, "bold"), anchor="w", justify="left", wraplength=room)
+        a.pack(fill="x")
+        parts = [f, pic, words, a]
+        if text:
+            b = tk.Label(words, text=text, bg=f["bg"], fg=TEXT if on else DIM, font=(FONT, 9), anchor="w", justify="left", wraplength=room)
+            b.pack(fill="x", pady=(2, 0))
+            parts.append(b)
+        for x in parts:
+            x.bind("<Button-1>", lambda _: f.after_idle(cmd))
+        self.pictures.append((pic, picture))
+        self._paint(pic, picture)
+        return f
+
+    @staticmethod
+    def _paint(label: tk.Label, picture) -> None:
+        label.photo = ImageTk.PhotoImage(picture(), master=label)  # festhalten, sonst verschwindet das Bild
+        label.config(image=label.photo)
+
+    def _redraw(self) -> None:
+        for label, picture in self.pictures:
+            self._paint(label, picture)
+
+    def _read(self, quiet: bool = False) -> bool:
+        """Zahlenfelder der Seite übernehmen, falls gültig. quiet: beim Tippen noch nicht meckern."""
+        if not self.new["symbole"]:
+            self.error.config(text="Bitte mindestens einen Markt anklicken.")
+            return False
         for name, e in self.fields.items():
-            lo, hi = LIMITS[name]
+            (lo, hi), part = LIMITS[name], name in FRACTIONS
             try:
                 v = float(e.get().replace(",", "."))
-                good = lo <= v <= hi and (v == int(v) or name in ("risiko_usd", "risiko"))
+                good = lo <= v <= hi and (v == int(v) or part)
             except ValueError:
                 good = False
             if not good:
-                self.error.config(text=f"Bitte eine {'' if name.startswith('risiko') else 'ganze '}Zahl von {lo:g} bis {hi:g} eingeben.".replace(".", ",", 1) if lo < 1 else
-                                  f"Bitte eine {'' if name.startswith('risiko') else 'ganze '}Zahl von {lo:g} bis {hi:g} eingeben.")
-                e.focus_set()
+                if not quiet:
+                    self.error.config(text=f"Bitte eine {'' if part else 'ganze '}Zahl von {lo:g} bis {hi:g} eingeben.".replace("0.", "0,"))
+                    e.focus_set()
                 return False
             self.new[name] = e.get().strip()
+        self.error.config(text="")
         return True
 
-    TITLES = {"min_streams": "Signal auslösen", "limit": "Kurs schon weiter", "markt_bis": "Grenze für „nah dran“ (%)", "limit_min": "Limit-Order bleibt (Minuten)", "sl_tp": "SL und TP",
-              "tp_teile": "Bei TP1, TP2, TP3", "groesse": "Tradegröße", "risiko_usd": "Risiko je Trade (USD)", "risiko": "Risiko je Trade (%)", "max_trades": "Trades zugleich",
-              "mehrfach": "Mehrere Trades je Stream", "martingale": "Martingale", "melden": "Kleines Fenster bei Signalen"}
+    TITLES = {"symbole": "Märkte", "min_streams": "Signal auslösen", "limit": "Kurs schon weiter", "markt_bis": "Grenze für „nah dran“ (%)", "vorher": "Kurs noch davor", "limit_min": "Wartende Order bleibt (Minuten)",
+              "ausgleich": "An den Broker anpassen", "sl_tp": "SL und TP", "atr.sl": "Stop-Loss (x ATR)", "atr.tp": "Take-Profit (x ATR)", "prozent.sl": "Stop-Loss (%)", "prozent.tp": "Take-Profit (%)",
+              "tp_regel": "Take-Profit-Regel", "crv": "Chance-Risiko 1 :", "tp_teile": "Bei TP1, TP2, TP3", "groesse": "Tradegröße", "risiko_usd": "Risiko je Trade (USD)", "risiko": "Risiko je Trade (%)",
+              "max_trades": "Trades zugleich", "mehrfach": "Mehrere Trades je Stream", "martingale": "Martingale", "ea_handeln": "Fremde Trading-Bots mithandeln", "kerzen": "Kerzen vergleichen",
+              "melden": "Kleines Fenster bei Signalen"}
 
     def _summary(self, foot, i: int) -> None:
         w = self.win
@@ -452,11 +535,12 @@ class Guide:
         box = tk.Frame(w, bg=CARD, highlightthickness=1, highlightbackground=EDGE, padx=14, pady=8)
         if changed:
             box.pack(fill="x", padx=26)
+        size_, gap = (9, 0) if len(changed) > 16 else (10, 2)  # viele Änderungen: enger, damit alles ins Fenster passt
         for r, k in enumerate(changed):
             def name(v):
-                return self.names[k][v] if k in self.names else v
+                return ", ".join(x.removesuffix("USD") for x in v) if k == "symbole" else self.names[k][v] if k in self.names else v
             for c, (text, color) in enumerate(((self.TITLES[k], DIM), (name(self.old[k]), TEXT), ("→", DIM), (name(self.new[k]), GREEN))):
-                tk.Label(box, text=text, bg=CARD, fg=color, font=(FONT, 10), anchor="w").grid(row=r, column=c, sticky="w", padx=(0, 16), pady=3)
+                tk.Label(box, text=text, bg=CARD, fg=color, font=(FONT, size_), anchor="w", justify="left", wraplength=330).grid(row=r, column=c, sticky="w", padx=(0, 16), pady=gap)
         if changed:
             button(foot, "Übernehmen", self.apply, GREEN).pack(side="right")
         button(foot, "←  Zurück", lambda: self._page(i - 1)).pack(side="right", padx=8)
@@ -466,12 +550,15 @@ class Guide:
         """In die Felder des Bedienfensters eintragen und wie von Hand speichern. Nur was wirklich geändert wurde."""
         p, n = self.p, self.names
         diff = {k: v for k, v in self.new.items() if v != self.old[k]}
-        for key, box in (("min_streams", p.trigger), ("limit", p.limit), ("sl_tp", p.mode), ("tp_teile", p.parts), ("groesse", p.size)):
+        for key, box in (("min_streams", p.trigger), ("limit", p.limit), ("vorher", p.before_entry), ("sl_tp", p.mode), ("tp_regel", p.tp_rule), ("tp_teile", p.parts), ("groesse", p.size)):
             if key in diff:
                 box.set(n[key][diff[key]])
-        for key, var in (("mehrfach", p.multi), ("melden", p.alert), ("martingale", p.mart)):
+        for key, var in self._switches().items():
             if key in diff:
                 var.set(diff[key])
+        for sym, var in p.markets.items():
+            if "symbole" in diff:
+                var.set(sym in diff["symbole"])
         for key, e in p.entries.items():
             if key in diff:
                 e.delete(0, "end")

@@ -41,6 +41,7 @@ MODES = {"Genau vom Stream, sonst Bot": "stream", "Bot lernt selbst (ATR)": "bot
 TP_RULES = {"so wie oben gewählt": "stream", "fest 1 : x": "fest", "mindestens 1 : x": "mindestens"}
 SIZES = {"Festes Risiko in USD": "usd", "Risiko in % vom Konto": "risiko", "Feste Lotgröße": "lot"}
 
+BEFORE = {"sofort zum Marktpreis": "markt", "Stop-Order am Einstieg": "stop"}  # Kurs noch nicht am Einstieg
 LATE = {"Limit-Order am Einstieg": "limit", "sofort zum Marktpreis": "markt", "nah dran: Markt, sonst Limit": "nah"}
 TP_PARTS = {"je ein Drittel": "drittel", "70 %, 15 %, 15 %": "70", "50 %, 30 %, 20 %": "50", "alles bei TP1": "tp1"}
 KINDS = {"Signal-Stream": "signal", "Live-Trading (Mensch)": "live", "Trading-Bot (EA)": "ea", "Heatmap / Orderbuch": "info"}
@@ -164,7 +165,7 @@ class Panel(Views):
                 self.short_label = tk.Label(row, bg=CARD, fg=RED, font=(FONT, 12, "bold"))
                 self.short_label.pack(side="left", padx=(8, 0))
             Hint((c, self.tile_titles[key], row, self.tiles[key], *([self.short_label] if key == "long" else [])), lambda k=key: self._tile_text(k))
-        self.last_signal_text = ""
+        self.last_signal_text = self.net_name = ""
         self.tiles["signal"].config(cursor="hand2")
         self.tiles["signal"].bind("<Button-1>", lambda _: self.view_last_signal())
         self.tiles["speicher"].config(cursor="hand2")
@@ -191,7 +192,7 @@ class Panel(Views):
             b.pack(**where)
             return b
         for sym in [None, *SYMBOLS]:
-            self.chips[sym] = small(coin(sym) if sym else "Alle", lambda x=sym: self.choose_market(x), LINE, side="left", padx=(0, 5))
+            self.chips[sym] = small({"XAUUSD": "Gold", "XAGUSD": "Silber"}.get(sym, coin(sym)) if sym else "Alle", lambda x=sym: self.choose_market(x), LINE, side="left", padx=(0, 5))
         self.kind_buttons = self._choices(tools, {None: "Alle Arten", "signal": "Signale", "live": "Live-Trading", "ea": "EA-Bots", "info": "Heatmaps"}, self.choose_kind)
         tools.winfo_children()[-1].config(bg=HEAD)
         small("↻  Alle mit Problem", self.reload_problems, BLUE, side="right", padx=(5, 0))
@@ -389,6 +390,8 @@ class Panel(Views):
         text = self.tiles[key]["text"] + (f"  {self.short_label['text']}" if key == "long" else "")
         if key == "signal" and self.last_signal_text:
             text = self.last_signal_text
+        if key == "netz" and self.net_name:
+            return f"Internet über {self.net_name}\n{text}"
         return f"{self.tile_titles[key]['text'].removesuffix(' ▸')}\n{text}"
 
     def sort_pool(self, col: str) -> None:
@@ -730,6 +733,7 @@ class Panel(Views):
         self.limit.bind("<<ComboboxSelected>>", lambda _: self.save())
         self.limit.pack(side="left", padx=(0, 6))
         entry(box, "markt_bis", s["markt_bis"], "", "% = nah")
+        self.before_entry = combo(one, "Kurs noch davor", BEFORE, by_value(BEFORE, s["vorher"]))
         self.multi = tick(one, "Mehrere Trades je Stream: neues Signal auch handeln, wenn schon einer offen ist", s["mehrfach"])
         self.ea_trade = tick(one, "Trading-Bots von anderen mithandeln (aus = nur Papier)", s["ea_handeln"])
         self.mute = tick(one, "Schwache Streams selbst stummschalten (unter 35 % Treffer)", s["stumm"])
@@ -817,6 +821,7 @@ class Panel(Views):
         entry(line(two, "   Limit-Order"), "limit_min", s["limit_min"], "bleibt", "Minuten liegen")
         tk.Label(two, bg=CARD, fg=DIM, font=(FONT, 9), justify="left", anchor="w", wraplength=460, text=(
             "Ob Limit oder Markt, stellst du im Reiter „Einstellungen“ bei „Kurs schon weiter“ ein.")).grid(row=9, column=0, columnspan=2, sticky="w")
+        self.candles = self._tick(two, "Kerzen vergleichen: Ist der Stream live? (aus = nur Uhr und Kurs im Bild)", s["kerzen"])
         self.net_note = tk.Label(three, bg=CARD, fg=TEXT, font=(FONT, 10), justify="left", anchor="nw", wraplength=440)
         self.net_note.grid(row=1, column=0, columnspan=2, sticky="nw")
 
@@ -825,17 +830,25 @@ class Panel(Views):
 
         def mbit(v, digits=1):
             return "misst noch" if v is None else f"{v:.{digits}f} Mbit/s".replace(".", ",")
+        self.net_name = n.get("netz") or ""
+        short = self.net_name if len(self.net_name) < 17 else self.net_name[:15] + "…"
+        self.tile_titles["netz"].config(text=f"Internet: {short}" if short else "Internet")
         if not n:
             self.tiles["netz"].config(text="–", fg=DIM)
             self.net_note.config(text="Der Bot läuft gerade nicht.")
             return
         enough = n.get("reicht")
         self.tiles["netz"].config(text=mbit(n["bot"]) + "", fg=TEXT)
+        how = [x for x in ("Handy" if n.get("handy") else "", n.get("art") or "") if x]
+        self.net_name += f" ({', '.join(how)})" if self.net_name and how else ""
+        others = [f"{k} {v:.0f}".replace(".", ",") for k, v in sorted((n.get("netze") or {}).items(), key=lambda x: -x[1])]
         self.net_note.config(text="\n".join((
+            f"Verbunden mit: {self.net_name or 'unbekannt'}",
             f"Alle Streams zusammen: {mbit(n['bot'])}",
             f"Ein Stream im Schnitt: {mbit(n['je_stream'], 2)}",
             f"Ganzer PC: {mbit(n['pc'])}",
             f"Höchster Wert in 24 Stunden: {mbit(n['spitze'])}",
+            *([f"Höchster Wert je Netz in Mbit/s: {', '.join(others)}"] if len(others) > 1 else []),
             f"Das reicht für ungefähr {enough} Streams (Schätzung)" if enough is not None else "Wie viele gehen, wird noch gemessen",
             f"Gerade offen: {n['offen']} von höchstens {n['grenze']}, es warten {n['warten']}",
             f"Bildqualität: 720p, davon sparsam mit 480p: {d.get('sparsam', 0)}",
@@ -907,7 +920,7 @@ class Panel(Views):
             "spreads": {x: int(values[f"spread.{x}"]) for x in SYMBOLS}, "zeit": {"an": self.hours_on.get(), **hours},
             **{k: int(values[k]) for k in ("neustart", "max_offen", "stall", "nachholen", "limit_min", "fest", "pruefen", "markt_bis", "offline_min")},
             "durchschalten": self.rotate.get(), "spread_auto": self.auto_spread.get(),
-            "tp_teile": TP_PARTS[self.parts.get()], "ausgleich": self.adjust.get(), "limit": LATE[self.limit.get()],
+            "tp_teile": TP_PARTS[self.parts.get()], "ausgleich": self.adjust.get(), "limit": LATE[self.limit.get()], "vorher": BEFORE[self.before_entry.get()], "kerzen": self.candles.get(),
             "magic": int(values["magic"]), "magic_stream": self.magic_stream.get(),
             "atr": {"tf": self.atr_tf.get(), "periode": int(values["atr.periode"]), "sl": values["atr.sl"],
                     "tp": values["atr.tp"]},

@@ -14,7 +14,7 @@ from signalbot.browser import StreamBrowser
 from signalbot.common import load_config, load_switches
 from signalbot.levels import clean, with_ratio
 
-copy = Path("arbeit/_streams_test.yaml")
+copy = Path("arbeit/_streams_test_fenster.yaml")
 shutil.copy("streams.yaml", copy)
 pool.POOL_FILE = P.POOL_FILE = copy
 written, opened = [], []
@@ -37,6 +37,7 @@ def read(p, default):
 
 
 P.read_json = V.read_json = read
+P.LAYOUT_FILE = P.LAYOUT_FILE.with_name("_gibt_es_nicht.json")  # nicht die echte Aufteilung des Nutzers
 x = P.Panel()
 r = x.root
 r.title("Signal-Bot Test")

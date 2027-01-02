@@ -36,7 +36,7 @@ MARKET_COLUMNS = (("markt", "Markt", 130, 0), ("balken", "Long / Short", 260, 4)
                   ("n", "Trades heute", 95, 0), ("gesamt", "Insgesamt", 95, 1), ("letzter", "Letzter Trade", 170, 1))
 HISTORY = (("id", "Nr.", 42, 0), ("auf", "Auf", 92, 0), ("signal", "Signal", 75, 0), ("markt", "Markt", 82, 0), ("entry", "Einstieg", 85, 1),
            ("sl", "Stop-Loss", 85, 1), ("tp", "Take-Profit", 85, 1), ("crv", "Risk-Reward", 78, 0), ("stream", "Stream", 128, 2),
-           ("art", "Art", 108, 1), ("mart", "Martingale", 76, 0), ("status", "Ergebnis", 190, 5), ("zu", "Zu", 95, 0), ("bild", "Screenshot", 72, 0), ("sehen", "Ansehen", 70, 0), ("mt5", "In MT5", 86, 0))
+           ("art", "Art", 108, 1), ("erkannt", "Erkannt an", 84, 0), ("mart", "Martingale", 76, 0), ("status", "Ergebnis", 190, 5), ("zu", "Zu", 95, 0), ("bild", "Screenshot", 72, 0), ("sehen", "Ansehen", 70, 0), ("mt5", "In MT5", 86, 0))
 
 
 def martingale(e: dict) -> tuple:
@@ -45,6 +45,33 @@ def martingale(e: dict) -> tuple:
         return "–", DIM, None
     step = e.get("stufe", 0) + 1
     return f"{step} von {max(step, e['stufen'])}" if e.get("stufen") else f"Stufe {step}", AMBER if step > 1 else DIM, step
+
+
+CHECKS = {"kerzen": ("Kerzen", {"passt": "Kerzen passen", "falsch": "Kerzen passen nicht", "unklar": "Kerzen erkannt, die neuesten fehlten", "nein": "Kerzen nicht erkannt", "aus": "Kerzenvergleich aus"}),
+          "uhr": ("Uhr", {"passt": "Uhr im Bild stimmt", "falsch": "Uhr im Bild geht falsch", "nein": "keine Uhr im Bild"}),
+          "kurs": ("Kurs", {"passt": "Kurs im Bild stimmt", "falsch": "Kurs im Bild weicht ab", "nein": "kein Kurs lesbar"}),
+          "youtube": ("YouTube", {"passt": "YouTube sagt live"})}
+READ_FROM = {"level": "Tafel mit Einstieg, Stop-Loss und Ziel", "schild": "Kauf- oder Verkauf-Schild im Chart", "pfeil": "Pfeil im Chart", "tabelle": "Tabelle mit der offenen Position"}
+
+
+def checked(e: dict) -> tuple:
+    """Zelle: woran der Stream beim Signal als live erkannt wurde. Ältere Signale wissen das nicht."""
+    x = e.get("erkannt") or {}
+    good = [name for key, (name, _) in CHECKS.items() if x.get(key) == "passt"]
+    if not x:
+        return "–", DIM, None
+    return " + ".join(good[:2]) or "unsicher", GREEN if good else AMBER, len(good)
+
+
+def check_text(e: dict) -> str:
+    """Alle Prüfungen in einer Zeile: was gepasst hat und was nicht ging."""
+    x = e.get("erkannt") or {}
+    parts = [("✔ " if x[key] == "passt" else "✖ " if x[key] == "falsch" else "–  ") + words[x[key]] for key, (_, words) in CHECKS.items() if x.get(key) in words]
+    if x.get("lesen") in READ_FROM:
+        parts.append("gelesen aus: " + READ_FROM[x["lesen"]])
+    if x.get("versatz"):
+        parts.append(f"Werte um {x['versatz']:+.5g} an deinen Broker angepasst")
+    return "     ".join(parts)
 
 
 def is_today(ts: float | None) -> bool:
@@ -199,6 +226,9 @@ class Views:
         w.reward = tk.Label(foot, bg=CARD, fg=GOLD, font=(FONT, 13, "bold"), anchor="w", justify="left")
         w.reward.pack(fill="x", pady=(4, 0))
         w.info.pack(fill="x", pady=(2, 0))
+        if text_ := check_text(e):
+            w.seen = tk.Label(foot, text="Erkennung:  " + text_, bg=CARD, fg=DIM, font=(FONT, 9), anchor="w", justify="left", wraplength=1640)
+            w.seen.pack(fill="x", pady=(2, 0))
         if self.live_prices is None:
             self.live_prices = LivePrices((self.cfg.get("mt5") or {}).get("path"))
         frame = {"M1": "M1", "M5": "M5", "M15": "M15", "M30": "M15", "H1": "H1", "H4": "H1"}.get(next((x["timeframe"] for x in all_streams() if x["nr"] == w.nr), ""), "M5")
@@ -944,6 +974,6 @@ class Views:
             "signal": ("▲ Long" if long_ else "▼ Short", GREEN if long_ else RED), "markt": (coin(e["symbol"]), TEXT),
             "entry": (price(e["entry"]), TEXT, e["entry"]), "sl": (price(e["sl"]), RED, e["sl"]), "tp": (price(e["tp"]), GREEN, e["tp"]),
             "crv": (ratio(e["entry"], e["sl"], e["tp"]), TEXT, reward),
-            "stream": (f"{'+'.join(map(str, e['nr']))}  {' + '.join(e['streams'])}", TEXT, e["nr"][0] if e["nr"] else 0), "art": (kind, GOLD if e["demo"] else DIM), "mart": martingale(e),
+            "stream": (f"{'+'.join(map(str, e['nr']))}  {' + '.join(e['streams'])}", TEXT, e["nr"][0] if e["nr"] else 0), "art": (kind, GOLD if e["demo"] else DIM), "erkannt": checked(e), "mart": martingale(e),
             "status": result, "zu": (clock(e.get("ende")), DIM, e.get("ende")), "bild": ("zeigen", BLUE) if e.get("bild") else ("–", DIM), "sehen": ("ansehen", BLUE),
             "mt5": ("✔ drin", GREEN) if e["demo"] else (f"✔ {order}", GREEN) if e["status"] == "wartet" else ("übertragen", BLUE)}}

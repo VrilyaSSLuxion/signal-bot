@@ -121,4 +121,5 @@ def compare(img: np.ndarray, boxes, bars: np.ndarray, price: float, near: dict |
         warnings.simplefilter("ignore")
         level = float(np.nanmedian(each[6:]))
     gain = np.concatenate([[0.0], np.cumsum(e - max(level, 0.2) / 2)])[:BARS // 2]  # solange Kerzen fehlen, fällt die Summe
-    return {"wert": value, "zufall": chance, "fehlt": int(gain.argmin()), "tiefe": float(gain.min()), "breite": w, "size": size, "x": x0, "dy": dy, "je": each}
+    # versatz: so viel liegen die echten Kurse über denen im Bild. fein: so viel Kurs ist ein Bildpunkt
+    return {"wert": value, "zufall": chance, "versatz": -pic.k * dy / pic.h, "fein": abs(pic.k) / pic.h, "fehlt": int(gain.argmin()), "tiefe": float(gain.min()), "breite": w, "size": size, "x": x0, "dy": dy, "je": each}

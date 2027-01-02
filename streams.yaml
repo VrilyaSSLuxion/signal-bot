@@ -214,6 +214,7 @@ streams:
   art: level
   bereiche:
   - [0, 0.08, 0.84, 0.9]
+  aktiv: true
 - nr: 24
   name: Forex Education BTC 1m
   url: https://www.youtube.com/watch?v=_NiE4UZDMZA

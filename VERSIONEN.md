@@ -1,5 +1,13 @@
 # Versionen
 
+## V5.1 (02.01.2027)
+- Einrichtung mit Vorschaubildern: 14 Fragen, zu jeder Auswahl eine Karte mit Bild, zum Beispiel wo Einstieg, Stop-Loss und Ziel liegen
+- Kachel „Internet“ zeigt, welches Netz verbunden ist (Hausnetz oder Handy), die Geschwindigkeit wird je Netz gemerkt
+- Neu einstellbar: Stop-Order, wenn der Kurs noch nicht am Einstieg ist
+- Der Kerzenvergleich lässt sich abschalten, dann zählen wieder nur Uhr und Kurs
+- Spalte „Erkannt an“ bei Trades und Signalen: über Kerzen, Uhr, Kurs oder YouTube. Im Signalfenster steht auch, was nicht ging
+- Der Kursunterschied zum Broker wird jetzt auch an den Kerzen gemessen, wenn im Bild kein Kurs steht
+
 ## V5.0 (02.01.2027)
 - Fenster mit dem Screenshot: rechts der Kurs von jetzt in groß, der Abstand zu Einstieg, Stop-Loss und Take-Profit und ein kleiner Live-Chart (M1, M5, M15, H1)
 - Dort steht auch, ob der Kurs seit dem Signal schon am Stop-Loss oder am Take-Profit 1 war
