@@ -1,5 +1,11 @@
 # Versionen
 
+## V4.9 (02.01.2027)
+- Kerzenvergleich: Der Bot legt die echten Kerzen auf den Chart im Stream. Liegen sie genau übereinander und sind die neuesten schon da, ist der Stream live, egal welche Uhrzeit oder Zeitzone dort steht
+- Fehlen die neuesten Kerzen, gilt das Bild als alt und wird nicht gehandelt
+- Sind die neuesten Kerzen im Bild, muss YouTube vor einem Signal nicht mehr gefragt werden. Uhr und Kurs zählen nur noch, wenn die Kerzen nicht erkennbar sind
+- Spalte „Live“ zeigt „✔ Kerzen“
+
 ## V4.8 (02.01.2027)
 - Einführung ins Programm: Knopf „?“ oben, beim ersten Start kommt sie von selbst
 - Rundgang: zeigt Schritt für Schritt auf jedes Feld und erklärt, was es bewirkt und was gerade eingestellt ist (kurz oder ganz)

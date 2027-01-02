@@ -15,7 +15,7 @@ log = logging.getLogger("signalbot")
 WATCH_FILE = STATE_DIR / "streams_live.json"
 TELL_AFTER = 20 * 60     # so lange darf ein Stream weg sein, bevor eine Meldung kommt
 TELL_AGAIN = 24 * 3600
-REMEMBER = 6 * 3600       # bremst YouTube, gilt ein Stream noch so lange als live, wie er zuletzt bestätigt war. Gehandelt wird dann nur mit Uhr oder Kurs im Bild
+REMEMBER = 6 * 3600       # bremst YouTube, gilt ein Stream noch so lange als live, wie er zuletzt bestätigt war. Gehandelt wird dann nur, wenn Kerzen, Uhr oder Kurs im Bild stimmen
 ERROR_MIN = 4            # nach einem Fehler nicht sofort wieder fragen, sonst sperrt YouTube („Too Many Requests“)
 def successor(title: str, found: list[tuple[str, str]], taken: set[str]) -> tuple[str | None, list[tuple[str, str]]]:
     """(neue Video-ID, wenn sie eindeutig ist, sonst None; passende Streams desselben Kanals)."""
@@ -51,7 +51,7 @@ class Watcher:
         if brake.active() and not was and now - self.told > 6 * 3600:
             self.told = now
             notes.append(f"YouTube bremst gerade die Live-Prüfung, nächster Versuch um {time.strftime('%H:%M', time.localtime(brake.until))}. "
-                         "Die Streams laufen weiter. Gehandelt wird nur, wenn Uhr oder Kurs im Bild stimmen")
+                         "Die Streams laufen weiter. Gehandelt wird nur, wenn Kerzen, Uhr oder Kurs im Bild stimmen")
         write_json(WATCH_FILE, self.state)
         return {"ok": results, "neu": new, "meldungen": notes, "gefragt": len(due)}
 

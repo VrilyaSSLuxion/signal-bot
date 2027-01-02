@@ -590,7 +590,7 @@ class Views:
     def _stream_cells(name: str, nr: int, sym: str, c: dict, state: str, live: str | None = None) -> dict:
         tf = (c.get("tf") or "?") + (" ↻" if c.get("wechselt") else "") if c else ""
         z = {"nr": (str(nr), TEXT, nr), "name": (name, TEXT), "markt": (coin(sym), TEXT), "tf": (tf, TEXT if "richtung" in c else DIM),
-             "live": {"Uhr": ("✔ Uhr", GREEN), "Kurs": ("✔ Kurs", GREEN), "alt": ("✖ alt", RED)}.get(live, ("?", DIM)),
+             "live": {"Kerzen": ("✔ Kerzen", GREEN), "Uhr": ("✔ Uhr", GREEN), "Kurs": ("✔ Kurs", GREEN), "alt": ("✖ alt", RED)}.get(live, ("?", DIM)),
              "sehen": ("ansehen", BLUE), "neu": ("neu laden", BLUE)}
         if "richtung" not in c:
             stand = c.get("grund") or state

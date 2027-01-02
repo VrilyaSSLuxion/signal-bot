@@ -35,6 +35,7 @@ from .chart_feed import ChartFeed
 from .common import MESSAGE_FILE, ORDER_DIR, SHARP_FILE
 from .common import (FRESH_FILE, HISTORY_FILE, PAUSE_FILE, PREVIEW_DIR, PREVIEW_FILE, RELOAD_FILE, RESTART_CODE, ROUNDS_FILE, SIGNALS_LOG, STATUS_FILE, STOP_FILE, TRADES_FILE, WATCH_LOG, append_jsonl,
                      load_config, load_switches, read_json, setup_logging, write_json)
+from . import kerzen
 from .learner import Learner, SLTPBandit
 from .common import PICTURE_DIR, QUALITY_FILE, ROOT, SPREAD_FILE
 from .levels import chain, next_ladder, coin, fmt, in_hours, is_own, own_variants, shares, trade_magic, with_ratio
@@ -56,6 +57,9 @@ FIX_TRIES = 3              # 720p wählen, neu laden, noch einmal 720p. Erst dan
 ROTATE_READS = 3           # so oft gelesen, dann ist der Nächste dran
 ROTATE_SECONDS = 150       # oder nach dieser Zeit ohne Ergebnis
 OLD_SECONDS = 180          # geht die Uhr im Stream mehr nach, ist er nicht live
+CANDLE_FRESH = 3           # Minuten: so viel darf im Chart fehlen, dann sind die neuesten Kerzen da
+CANDLE_OLD = 6             # ab so vielen Minuten (und 6 Kerzen) ist das Bild alt
+CANDLE_RETRY = 600         # so lange warten, bis die Kerzen wieder im ganzen Bild gesucht werden
 PRICE_OK = 0.004           # so nah am echten Kurs ist es derselbe Chart. Andere Börsen weichen etwa 0,1 % ab
 PRICE_BAD = 0.006          # weiter weg und trotzdem in Bewegung: vermutlich eine alte Aufzeichnung
 PROBES = 6                 # so oft muss ein Stream auch verkleinert richtig gelesen werden, dann reicht ihm 480p
@@ -127,6 +131,7 @@ class Bot:
         self.sharp_state: dict = {}
         self.net = Meter()
         self.info: dict[str, dict] = {}       # Heatmap- und Orderbuch-Streams: nur online oder nicht, der Bot öffnet sie nicht
+        self.candle_fit: dict[tuple, dict] = {}  # (Name, Symbol, Zeitebene) -> wo die Kerzen zuletzt im Bild lagen
         self.live: dict[str, dict] = {}       # Name -> ist der Stream wirklich live? Uhr und Kurs im Bild geprüft
         self.basis: dict[tuple, deque] = {}   # (Stream, Symbol) -> Kursunterschied zum Broker
         self.quality: dict[str, dict] = read_json(QUALITY_FILE, {})  # Name -> Proben, ob 480p reicht
@@ -602,13 +607,15 @@ class Bot:
         r, now = self.streams[name], time.time()
         if now - r.get("geprueft", 0) < 120:
             return True
+        st = self.live.get(name, {})
+        if st.get("art") == "Kerzen" and st.get("frisch") and now - st.get("ts", 0) < 120:
+            return True  # die neuesten echten Kerzen sind im Bild, das kann keine Aufzeichnung. YouTube wird dafür nicht gefragt
         answer = check(r, 8)
         if answer["status"] == "online" and answer.get("video") == r.get("video"):
             r["geprueft"] = now
             return True
         if answer["status"] == "fehler":
-            st = self.live.get(name, {})
-            return st.get("art") in ("Uhr", "Kurs") and now - st.get("ts", 0) < 300
+            return st.get("art") in ("Uhr", "Kurs", "Kerzen") and now - st.get("ts", 0) < 300
         self.next_check = 0.0
         self.watcher.last.pop(str(r["nr"]), None)  # gleich richtig prüfen und einen neuen Link suchen
         return False
@@ -739,8 +746,36 @@ class Bot:
         """Sekunden bis zum nächsten Neuladen eines eingefrorenen Streams."""
         return max(REOPEN_SECONDS, self.switches["stall"]) if p["tries"] <= FROZEN_TRIES else PARK_SECONDS
 
+    def _candles(self, name: str, info: dict, prices: dict, now: float) -> tuple[int, int] | None:
+        """Kerzen im Bild mit den echten vergleichen: (so viele der neuesten fehlen, Minuten je Kerze). None = nicht sicher zu erkennen."""
+        fixed, out = self.streams.get(name, {}).get("timeframe", "auto"), []
+        for sym, i in info.items():
+            tf = i.get("tf") or (fixed if fixed != "auto" and name not in self.changing else None)
+            part = i.pop("teil", None)
+            if not part or not tf or not prices.get(sym):
+                continue
+            seen = self.candle_fit.setdefault((name, sym, tf), {"lage": None, "versuch": 0.0})
+            full = now - seen["versuch"] > CANDLE_RETRY  # die ganze Suche dauert ein paar Sekunden
+            if not (full or seen["lage"]) or not (bars := mt.candles(sym, tf, kerzen.BARS)):
+                continue
+            try:
+                r = kerzen.compare(*part, np.array(bars), prices[sym], seen["lage"], full)
+            except (ValueError, IndexError) as e:
+                log.warning("%s: Kerzen nicht vergleichbar: %s", name, e)
+                r = None
+            if full:
+                seen["versuch"] = now
+            if kerzen.fits(r):
+                if not seen["lage"]:
+                    log.info("%s %s %s: Kerzen erkannt (%.2f, Zufall %.2f), es fehlen %d", name, sym, tf, r["wert"], r["zufall"], r["fehlt"])
+                seen["lage"] = {k: r[k] for k in ("breite", "dy", "size", "zufall")}
+                out.append((r["fehlt"], TF_MINUTES[tf]))
+            elif full:
+                seen["lage"] = None
+        return min(out, key=lambda o: o[0] * o[1]) if out else None
+
     def _is_live(self, name: str, info: dict, prices: dict, now: float) -> bool:
-        """Zeigt der Stream den Chart von jetzt? Zuerst zählt die Uhr im Bild, sonst der laufende Kurs.
+        """Zeigt der Stream den Chart von jetzt? Zuerst zählen die Kerzen, dann die Uhr im Bild, dann der laufende Kurs.
 
         Zeitzonen sind egal. Ist beides nicht lesbar, gilt der Stream weiter, die Anzeige sagt dann "unbekannt"."""
         st = self.live.setdefault(name, {"art": "", "schlecht": 0, "falsch": [], "geladen": 0.0})
@@ -752,7 +787,17 @@ class Bot:
                 if abs(offs[sym]) < PRICE_OK:
                     self.basis.setdefault((name, sym), deque(maxlen=15)).append(prices[sym] - i["kurs"])
         same = any(abs(o) < PRICE_OK for o in offs.values())
-        if lags:
+        candles = self._candles(name, info, prices, now)
+        gap = candles[0] * candles[1] if candles else None
+        clock_ok = any(abs(v) <= OLD_SECONDS for v in lags)
+        if candles and (gap <= CANDLE_FRESH or candles[0] <= 1):  # die neuesten Kerzen sind da, die Zeitzone im Bild ist egal
+            st["schlecht"], st["falsch"] = 0, []
+            self.old_since.pop(name, None)
+            st |= {"art": "Kerzen", "ts": now, "frisch": gap <= CANDLE_FRESH}
+            return True
+        if candles and candles[0] >= 6 and gap >= CANDLE_OLD and not clock_ok:
+            bad, text = True, f"im Bild fehlen die letzten {candles[0]} Kerzen, es ist etwa {gap} Minuten alt"
+        elif lags:
             lag = min(lags, key=abs)
             half_hours = abs(lag - round(lag / 1800) * 1800) < 120  # dann ist eher die Zeitzone falsch gelesen
             bad = abs(lag) > OLD_SECONDS and not (half_hours and same)
@@ -761,7 +806,7 @@ class Bot:
             # Ein einzelner falscher Kurs kann eine alte Kerze unter dem Mauszeiger sein. Eine Aufzeichnung bewegt sich
             wrong = {i["kurs"] for s, i in info.items() if s in offs and abs(offs[s]) > PRICE_BAD}
             near = any(i.get("nah") for i in info.values())  # irgendwo im Bild steht der echte Kurs von jetzt
-            by_clock = st["art"] == "Uhr" and now - st.get("ts", 0) < 1800  # die Uhr war vorhin richtig, das zählt mehr
+            by_clock = st["art"] in ("Uhr", "Kerzen") and now - st.get("ts", 0) < 1800  # die Uhr war vorhin richtig, das zählt mehr
             st["falsch"] = [] if same or near or by_clock else (st["falsch"] + [v for v in wrong if v not in st["falsch"]])[-9:]
             bad = len(st["falsch"]) >= 4
             text = f"Kurs im Bild {100 * max(offs.values(), key=abs):+.1f} % daneben" if bad and offs else "Kurs passt nicht"
@@ -888,7 +933,7 @@ class Bot:
                                   s.get("zoom", 2.0))
         if not self._is_live(name, info, prices, now):
             st = self.live[name]
-            self.readings[name] = {"nr": s["nr"], "stand": "nicht live: " + st["text"] if st["art"] == "alt" else "Uhr oder Kurs wird geprüft",
+            self.readings[name] = {"nr": s["nr"], "stand": "nicht live: " + st["text"] if st["art"] == "alt" else "Kerzen, Uhr oder Kurs werden geprüft",
                                    "ts": now, "live": st["art"]}
             if st["art"] == "alt" and now - self.old_since.setdefault(name, now) > 600:
                 self._tell(f"alt{name}", f"Stream {s['nr']} ({name}) zeigt vielleicht eine Aufzeichnung: {st['text']}. Er wird nicht gehandelt, bitte ansehen")

@@ -82,6 +82,12 @@ def atr(symbol: str, period: int, timeframe: str) -> float | None:
     return sum(trs) / len(trs)
 
 
+def candles(symbol: str, timeframe: str, count: int):
+    """(Hoch, Tief) der letzten Kerzen, die neueste zuletzt. None, wenn MT5 nicht genug hat."""
+    r = mt5.copy_rates_from_pos(symbol, TIMEFRAMES[timeframe], 0, count) if timeframe in TIMEFRAMES else None
+    return None if r is None or len(r) < count else [(float(x["high"]), float(x["low"])) for x in r]
+
+
 def positions() -> list:
     return list(mt5.positions_get() or [])
 

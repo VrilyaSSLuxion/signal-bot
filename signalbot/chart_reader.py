@@ -602,6 +602,6 @@ def read_charts(img: np.ndarray, charts: list[str], aliases: dict[str, list[str]
         if sig and sig.spot:  # vom Ausschnitt auf das ganze Bild umrechnen
             sig.spot = (x0 + sig.spot[0] * (x1 - x0), None if sig.spot[1] is None else y0 + sig.spot[1] * (y1 - y0))
         shown = shown_price(boxes, prices[symbol]) if prices else None
-        out[symbol], info[symbol] = sig, {"tf": tf, "grund": reason, "uhr": lag, "kurs": shown, "nah": bool(prices) and any(
+        out[symbol], info[symbol] = sig, {"tf": tf, "grund": reason, "uhr": lag, "teil": (part, boxes), "kurs": shown, "nah": bool(prices) and any(
             c >= 0.6 and (m := re.search(NUM, t)) and (v := to_float(m[1])) and abs(v - prices[symbol]) / prices[symbol] < 0.0025 for t, c, *_ in boxes)}
     return out, info
