@@ -19,6 +19,7 @@ from .common import ROOT, VERSION, STATE_DIR, STATUS_FILE, STOP_FILE, TRADES_FIL
 from .common import FRESH_FILE, PREVIEW_DIR, PREVIEW_FILE, RELOAD_FILE, SWITCH_FILE
 from .levels import LIMITS, TIMEFRAMES, clock, coin, fmt as price
 from .bild import Tabs, Zoom
+from .einfuehrung import Guide, help_button
 from .fortschritt import Progress
 from .pool import POOL_FILE, all_streams, check, clean_url, next_nr, save_streams
 from .stil import AMBER, BAD, BG, BLUE, CARD, DIM, EDGE, FONT, GOLD, GREEN, HEAD, LINE, RED, TEXT, paint
@@ -129,8 +130,12 @@ class Panel(Views):
         self.stop_btn = self._button(top, "■  Beenden", self.stop, RED)
         self.stop_btn.pack(side="right")
         self.start_btn = self._button(top, "▶  Starten", self.start, GREEN)
-        self.start_btn.pack(side="right", padx=8)
-        self._button(top, "Backtest", self.backtest, LINE).pack(side="right")
+        self.start_btn.pack(side="right", padx=(0, 8))
+        self.help_btn = help_button(self, top)
+        self.help_btn.pack(side="right", padx=(0, 8))
+        Hint((self.help_btn,), lambda: "Hilfe, Rundgang und Einrichtung")
+        self.backtest_btn = self._button(top, "Backtest", self.backtest, LINE)
+        self.backtest_btn.pack(side="right", padx=(0, 8))
         self.bell = self._button(top, "Meldungen", self.open_messages, LINE)
         self.bell.pack(side="right", padx=(8, 8))
         self.trade_btn = self._button(top, "", self.toggle_trading, LINE)
@@ -220,6 +225,7 @@ class Panel(Views):
             trades.add(t, text=title)
         self._history_tab(trades)
         self._times_tab(trades)
+        self.guide = Guide(self)
         self.save()
         self.tick()
 
@@ -549,6 +555,7 @@ class Panel(Views):
         for nr in set(self.thumbs) - set(by_nr):
             self.thumbs.pop(nr)[0].destroy()
         eas = self.ea_numbers()
+        across = max(3, self.preview_grid.winfo_width() // 261)  # so viele Bilder passen nebeneinander
         for i, nr in enumerate(sorted(by_nr, key=lambda n: (n in eas, n))):
             if nr not in self.thumbs:
                 box = tk.Frame(self.preview_grid, bg=LINE, padx=1, pady=1)
@@ -560,7 +567,7 @@ class Panel(Views):
                 self.thumbs[nr] = (box, pic, cap)
             box, pic, cap = self.thumbs[nr]
             name, stand = by_nr[nr]
-            box.grid(row=i // 3, column=i % 3, padx=3, pady=3)
+            box.grid(row=i // across, column=i % across, padx=3, pady=3)
             cap.config(text=f"{nr}  {'EA: ' if nr in eas else ''}{name}"[:38], fg=GREEN if stand == "gelesen" else AMBER)
             self._load_png(PREVIEW_DIR / f"{nr}.png", pic)
 
@@ -960,6 +967,7 @@ class Panel(Views):
         while len(self.popups) >= 4:
             self.popups.pop(0).destroy()
         w, color = tk.Toplevel(self.root), color or ("#17804f" if text.startswith(("SIGNAL", "DEMO")) else "#5c2470")
+        w.title("Meldung")
         w.overrideredirect(True)
         w.attributes("-topmost", True)
         w.configure(bg=color)
@@ -1132,6 +1140,7 @@ class Panel(Views):
                     self.stop()
             self.root.quit()
         self.root.protocol("WM_DELETE_WINDOW", on_close)
+        self.root.after(1500, self.guide.first_start)
         self.root.mainloop()
         try:
             self.root.destroy()

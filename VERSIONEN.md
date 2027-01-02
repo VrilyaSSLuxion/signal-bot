@@ -1,5 +1,14 @@
 # Versionen
 
+## V4.8 (02.01.2027)
+- Einführung ins Programm: Knopf „?“ oben, beim ersten Start kommt sie von selbst
+- Rundgang: zeigt Schritt für Schritt auf jedes Feld und erklärt, was es bewirkt und was gerade eingestellt ist (kurz oder ganz)
+- Einrichtung: fragt die wichtigsten Einstellungen mit Auswahlkarten ab, gespeichert wird erst mit „Übernehmen“
+- Hilfe „Was macht was?“ mit Suche, zu jedem Thema „Zeig mir, wo das ist“
+- Zeichnungen zu Limit oder Markt, mehreren Zielen und Martingale
+- Vorschau nutzt die ganze Fensterbreite
+- Beschreibung auf GitHub mit Bildern von allen Bereichen
+
 ## V4.7 (01.01.2027)
 - Statuszeile oben: welcher Stream gerade gelesen wird, der wievielte Durchlauf heute, Fortschrittsbalken und geschätzte Restzeit
 - Klick darauf zeigt alle Streams mit Stand und die letzten Durchläufe mit Dauer

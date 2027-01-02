@@ -22,7 +22,7 @@ def lies(p,d):
     x=echt(p,d)
     return x|{'ts':time.time(),'runde':runde} if p==P.STATUS_FILE and x else x
 P.read_json=V.read_json=lies
-x=P.Panel(); r=x.root; r.title('SB47'); r.geometry('1560x920'); err=[]; r.report_callback_exception=lambda *a:err.append(a)
+x=P.Panel(); x.guide.first_start=lambda:None; r=x.root; r.title('SB47'); r.geometry('1560x920'); err=[]; r.report_callback_exception=lambda *a:err.append(a)
 def wait(s):
     e=time.time()+s
     while time.time()<e: r.update(); time.sleep(.02)

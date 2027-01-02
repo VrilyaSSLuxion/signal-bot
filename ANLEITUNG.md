@@ -1,8 +1,14 @@
-# Signal-Bot V4.7: Bedienung
+# Signal-Bot V4.8: Bedienung
 
 Der Bot öffnet mehrere YouTube-Signal-Streams, liest die Signale aus den Charts, stimmt sie ab und
 verfolgt sie auf Papier. Orders gibt er nur, wenn du es einschaltest, und nur auf einem Demo-Konto.
 Keine Anlageberatung. Die alte Fassung mit Konzept liegt in `alt/`.
+
+## Einführung, Rundgang und Hilfe
+- Oben auf **„?“** klicken. Dort steht „Was macht was?“ mit Suche. „Zeig mir, wo das ist“ führt direkt zum Feld.
+- **Rundgang:** zeigt auf jedes Feld und erklärt es. Im hellen Feld kannst du wirklich klicken und einstellen. Weiter mit Eingabe oder Pfeil rechts, zurück mit
+  Pfeil links, Ende mit Esc. Danach sieht das Fenster aus wie vorher.
+- **Einrichtung:** geht die wichtigsten Einstellungen nacheinander durch. Am Ende siehst du, was sich ändert. Erst „Übernehmen“ speichert es.
 
 ## Starten und beenden
 - **Starten:** Doppelklick auf `BOT_STARTEN.bat`. Das Bedienfenster geht auf, der Bot startet und öffnet die Streams.
