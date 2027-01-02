@@ -1,6 +1,7 @@
 """Simulation: Das Internet schafft nur N Streams. Der Bot muss sich darauf einpendeln, ohne alle ständig neu zu starten."""
 import sys,logging; sys.path.insert(0,'.')
 from signalbot import main as M
+M.Bot._log_message=staticmethod(lambda *a,**k:None)   # nicht in die echten Meldungen des Nutzers schreiben
 from pathlib import Path
 logging.disable(logging.CRITICAL)
 T=[1e6]; M.time.time=lambda:T[0]; M.time.sleep=lambda s:None

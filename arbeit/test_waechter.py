@@ -3,6 +3,7 @@ import sys; sys.path.insert(0,'.'); sys.stdout.reconfigure(encoding='utf-8')
 from pathlib import Path
 from signalbot import waechter as W
 import signalbot.main as M
+M.Bot._log_message=staticmethod(lambda *a,**k:None)   # nicht in die echten Meldungen des Nutzers schreiben
 T=[1e9]; W.time=type('t',(),{'time':staticmethod(lambda:T[0])}); W.WATCH_FILE=Path('arbeit/_cf_waechter.json'); W.WATCH_FILE.unlink(missing_ok=True)
 W.brake.step,W.brake.until=0,0.   # eine echte Pause von YouTube darf hier nicht mitspielen
 S={}; L={}; asked=[]

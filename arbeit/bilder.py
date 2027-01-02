@@ -32,6 +32,7 @@ def gross(key):
     wait(.3)
 sec=lambda k:x.sections[k]['inhalt'].master
 def tab(title): book,side=H.page(x,title); book.select(side); wait(.3)
+if 'meldungen' in sys.argv: wait(2); x.open_messages(); wait(1); save('meldungen',shot(x.messages_win)); r.destroy(); raise SystemExit
 wait(2); x.fold('einstellungen',True); x.fold('maerkte',False); x.fold('streams',False); x.fold('trades',False); x.trade_tabs.select(0); wait(.5); save('uebersicht',shot(r))
 gross('streams'); crop('livestreams',sec('streams'),560)
 gross('trades'); tab(H.T); crop('trades',sec('trades'),560); tab(H.O); crop('einzelne_streams',sec('trades'),420)

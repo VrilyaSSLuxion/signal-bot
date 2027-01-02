@@ -25,16 +25,20 @@ Beim ersten Start und jederzeit über den Knopf „?“. Der **Rundgang** zeigt 
 
 ![Rundgang](docs/bilder/rundgang.png)
 
-Die **Einrichtung** fragt die wichtigsten Einstellungen nacheinander ab. In der **Hilfe** lässt sich jede Funktion nachschlagen.
+Die **Einrichtung** fragt die wichtigsten Einstellungen nacheinander ab. Zu jeder Auswahl zeigt ein Bild, wo der Bot einsteigt und wo Stop-Loss
+und Ziel liegen. Gespeichert wird erst am Ende.
 
-| Einrichtung | Hilfe |
-|---|---|
-| ![Einrichtung](docs/bilder/einrichtung.png) | ![Hilfe](docs/bilder/hilfe.png) |
+![Einrichtung](docs/bilder/einrichtung.png)
+
+In der **Hilfe** lässt sich jede Funktion nachschlagen.
+
+![Hilfe](docs/bilder/hilfe.png)
 
 ## Signal mit Bild, Einstieg, Stop-Loss und Take-Profit
 
 Zu jedem neuen Signal speichert der Bot ein Bild des Streams. Darunter stehen die gelesenen Werte, man kann sie ändern und das Signal selbst
-nach MetaTrader übertragen: zum Marktpreis, als Limit- oder als Stop-Order. Das Beispiel zeigt den Livestream von Sniperiq.
+nach MetaTrader übertragen: zum Marktpreis, als Limit- oder als Stop-Order. Rechts steht der Kurs von jetzt
+mit einem kleinen Live-Chart und dem Abstand zu Einstieg, Stop-Loss und Take-Profit. Das Beispiel zeigt den Livestream von Sniperiq.
 
 ![Signal](docs/bilder/signal.png)
 
@@ -44,7 +48,8 @@ Bei jedem Signal kommt rechts unten eine Meldung, mit Knöpfen für das Bild und
 
 ## Livestreams
 
-Alle Streams mit letztem Signal und Stand. Der Bot prüft, ob sie wirklich live sind. Aufzeichnungen handelt er nicht.
+Alle Streams mit letztem Signal und Stand, auch nach Art sortiert: Signale, Live-Trading, EA-Bots und Heatmaps. Der Bot prüft, ob sie wirklich live
+sind: Er vergleicht die Kerzen im Bild mit den echten Kerzen, dazu Uhr und Kurs. Aufzeichnungen handelt er nicht.
 
 ![Livestreams](docs/bilder/livestreams.png)
 
@@ -64,11 +69,13 @@ Die Vorschau zeigt ein kleines Bild von jedem Stream.
 | Kurs schon weiter: Limit-Order | Der Bot wartet, bis der Kurs zum Einstieg des Streams zurückkommt. Kommt er nicht, gibt es keinen Trade |
 | Kurs schon weiter: Marktpreis | Er steigt sofort ein, aber zum schlechteren Preis |
 | Kurs schon weiter: nah dran | Sofort, solange erst ein kleiner Teil des Weges bis TP1 geschafft ist, sonst Limit-Order |
+| Kurs noch davor | Sofort zum Marktpreis, oder als Stop-Order, die erst beim Einstieg des Streams ausgelöst wird |
 | SL und TP | Genau vom Stream, vom Bot gelernt (ATR), eigene ATR-Werte oder eigene Prozente |
 | Bei TP1, TP2, TP3 | Der Trade wird auf mehrere Ziele verteilt, zusammen riskieren sie nur den eingestellten Betrag |
 | Tradegröße | Festes Risiko in USD, Risiko in Prozent vom Konto oder feste Lotgröße |
 | Martingale | Nach einem Verlust größer weiter. Vorsicht: Eine Pechsträhne wird sehr teuer |
 | Kursunterschied | Gleicht den Unterschied zwischen dem Kurs im Stream und dem Kurs beim Broker aus |
+| Kerzen vergleichen | Erkennt alte Aufnahmen am Kerzenmuster. Abgeschaltet zählen nur Uhr und Kurs im Bild |
 
 ![Einstellungen](docs/bilder/einstellungen.png)
 
@@ -85,6 +92,7 @@ Die Vorschau zeigt ein kleines Bild von jedem Stream.
 ## Trades, Historie und Handelszeiten
 
 Goldene Zeilen sind echte Trades auf dem Demo-Konto. „Limit-Order wartet“ heißt: Die Order liegt beim Broker, ist aber noch nicht ausgeführt.
+„Erkannt an“ sagt, woran der Bot den Stream als live erkannt hat.
 
 ![Trades und Signale](docs/bilder/trades.png)
 

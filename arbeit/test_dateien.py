@@ -25,6 +25,7 @@ C2=C.load_config(); b=M.Bot(C2); b.cfg['watch']['loop_seconds']=0
 class Br:
     visible=False
     def stop(self): pass
+b._log_message=lambda *a,**k:None   # nicht in die echten Meldungen des Nutzers schreiben
 M.StreamBrowser=Br; M.mt.connect=lambda c:None; M.mt.common_files=lambda:'arbeit/_cf'; b._check_magic=lambda:None; b._refresh_streams=lambda:setattr(b,'pool_stamp',M.POOL_FILE.stat().st_mtime); M.time.sleep=lambda s:None
 M.STOP_FILE=Path('arbeit/_stop'); n=[0]
 def cyc():
