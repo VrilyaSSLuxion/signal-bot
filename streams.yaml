@@ -27,6 +27,7 @@ streams:
   kanal: Forex & Crypto Live Signals
   betreiber: relaxtrade
   art: level
+  handeln: true
 - nr: 2
   name: Infinity Algo BTC+ETH 5m
   url: https://www.youtube.com/watch?v=LmQuxqWle8U
@@ -439,7 +440,7 @@ streams:
   betreiber: diamondalgo
   kanal: Forex & Crypto Live
   art: preis
-  handeln: true
+  handeln: false
 - nr: 47
   name: Diamond Algo SOL 15m
   url: https://www.youtube.com/watch?v=LCsqFJVXrAc
