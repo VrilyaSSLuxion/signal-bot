@@ -1,5 +1,10 @@
 # Versionen
 
+## V5.1.1 (02.01.2027)
+- Neuer Stream Nr. 77: TradeVector Labs „BTC Whale Watch“ mit Einstieg, Stop-Loss und drei Zielen
+- Ziele werden auch gelesen, wenn sie als Kacheln unter TP1, TP2, TP3 stehen
+- Alle Streams handeln jetzt auf dem Demo-Konto, nur die Heatmap Nr. 72 nicht
+
 ## V5.1 (02.01.2027)
 - Einrichtung mit Vorschaubildern: 14 Fragen, zu jeder Auswahl eine Karte mit Bild, zum Beispiel wo Einstieg, Stop-Loss und Ziel liegen
 - Kachel „Internet“ zeigt, welches Netz verbunden ist (Hausnetz oder Handy), die Geschwindigkeit wird je Netz gemerkt

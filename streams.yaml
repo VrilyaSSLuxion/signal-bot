@@ -412,7 +412,7 @@ streams:
   betreiber: diamondalgo
   kanal: Forex & Crypto Live
   art: preis
-  handeln: false
+  handeln: true
 - nr: 44
   name: Diamond Algo Gold 5m
   url: https://www.youtube.com/watch?v=EQN3xn470dk
@@ -421,7 +421,7 @@ streams:
   betreiber: diamondalgo
   kanal: Forex & Crypto Live
   art: preis
-  handeln: false
+  handeln: true
 - nr: 45
   name: Diamond Algo Gold 15m
   url: https://www.youtube.com/watch?v=p7KfkiCji6U
@@ -430,7 +430,7 @@ streams:
   betreiber: diamondalgo
   kanal: Forex & Crypto Live
   art: preis
-  handeln: false
+  handeln: true
 - nr: 46
   name: Diamond Algo SOL 1m
   url: https://www.youtube.com/watch?v=yBc0H48-qeU
@@ -439,7 +439,7 @@ streams:
   betreiber: diamondalgo
   kanal: Forex & Crypto Live
   art: preis
-  handeln: false
+  handeln: true
 - nr: 47
   name: Diamond Algo SOL 15m
   url: https://www.youtube.com/watch?v=LCsqFJVXrAc
@@ -448,7 +448,7 @@ streams:
   betreiber: diamondalgo
   kanal: Forex & Crypto Live
   art: preis
-  handeln: false
+  handeln: true
 - nr: 48
   name: Diamond Algo XRP 15m
   url: https://www.youtube.com/watch?v=RvHMS_T7e9Q
@@ -457,7 +457,7 @@ streams:
   betreiber: diamondalgo
   kanal: Forex & Crypto Live
   art: preis
-  handeln: false
+  handeln: true
 - nr: 49
   name: Forex Education Gold 1m
   url: https://www.youtube.com/watch?v=wU6EI9W2kYU
@@ -557,7 +557,7 @@ streams:
   betreiber: traderadar
   art: level
   kanal: TradeRadar Live
-  handeln: false
+  handeln: true
 - nr: 61
   name: TradeVector Gold+BTC 1m
   url: https://www.youtube.com/watch?v=moPijOSBFTk
@@ -570,7 +570,7 @@ streams:
   - [0, 0, 1, 1]
   kanal: TradeVector Labs
   zoom: 2
-  handeln: false
+  handeln: true
 - nr: 62
   name: BTC Signal Lab 4h
   url: https://www.youtube.com/watch?v=Brgg9ZN_lL0
@@ -582,7 +582,7 @@ streams:
   - [0.16, 0.05, 0.47, 0.3]
   kanal: BTC Signal Lab
   zoom: 2
-  handeln: false
+  handeln: true
 - nr: 63
   name: Kamal Patel Kairi BTC 5m
   url: https://www.youtube.com/watch?v=2OWn9vxmjvo
@@ -594,7 +594,7 @@ streams:
   - [0.335, 0, 0.667, 1]
   kanal: Kamal Patel Trades
   zoom: 3
-  handeln: false
+  handeln: true
 - nr: 64
   name: RAW Crypto BTC 15m
   url: https://www.youtube.com/watch?v=yOyGdJn1O5s
@@ -604,7 +604,7 @@ streams:
   art: text:^15M\W*(LONG|SHORT)
   kanal: RAW Crypto
   zoom: 3
-  handeln: false
+  handeln: true
 - nr: 65
   name: Crypto Claudius BTC
   url: https://www.youtube.com/@CryptoClaudius/live
@@ -613,7 +613,7 @@ streams:
   betreiber: cryptoclaudius
   kanal: CryptoClaudius
   zeitweise: true
-  handeln: false
+  handeln: true
   kategorie: live
 - nr: 66
   name: Live Forex Trading BTC 15m
@@ -622,7 +622,7 @@ streams:
   timeframe: M15
   betreiber: live forex trading
   kanal: Live Forex Trading
-  handeln: false
+  handeln: true
 - nr: 67
   name: Miki Market Liberator BTC
   url: https://www.youtube.com/watch?v=bJAutNu3o7s
@@ -646,7 +646,7 @@ streams:
   - [0, 0, 1, 0.88]
   kanal: AutoFX
   zoom: 3
-  handeln: false
+  handeln: true
 - nr: 69
   name: The Reversal Trader BTC+Gold
   url: https://www.youtube.com/channel/UCgZDa5LJcY2dk0AcWjwTWog/live
@@ -658,7 +658,7 @@ streams:
   - [0, 0, 1, 1]
   kanal: The Reversal Trader
   zeitweise: true
-  handeln: false
+  handeln: true
 - nr: 70
   name: Wealth By Trading Gold+BTC
   url: https://www.youtube.com/channel/UCNeAcTFkhMzVa8YvnkdxKSA/live
@@ -670,7 +670,7 @@ streams:
   - [0, 0, 1, 1]
   kanal: Wealth By Trading
   zeitweise: true
-  handeln: false
+  handeln: true
 - nr: 71
   name: TradeProsTV BTC
   url: https://www.youtube.com/channel/UCGTRPMFk1WiFEIM_FW1t3Ag/live
@@ -679,7 +679,7 @@ streams:
   betreiber: tradeprostv
   kanal: TradeProsTV
   zeitweise: true
-  handeln: false
+  handeln: true
 - nr: 72
   name: Daily Trading Tips Bookmap BTC
   url: https://www.youtube.com/watch?v=XIyocP-yr9E
@@ -700,7 +700,7 @@ streams:
   - [0.385, 0.065, 0.77, 0.685]
   art: level
   kanal: Ocs Ai Trader
-  handeln: false
+  handeln: true
 - nr: 74
   name: Sin City Crypto BTC
   url: https://www.youtube.com/@SinCityCrypto/live
@@ -710,7 +710,7 @@ streams:
   kanal: Sin City Crypto
   zeitweise: true
   kategorie: live
-  handeln: false
+  handeln: true
 - nr: 75
   name: God of Finance BTC+Gold
   url: https://www.youtube.com/@thegodoffinance/live
@@ -723,7 +723,7 @@ streams:
   kanal: God of Finance | Day Trader
   zeitweise: true
   kategorie: live
-  handeln: false
+  handeln: true
 - nr: 76
   name: Pro Liquidity Fx (MetaTrader)
   url: https://www.youtube.com/@ProLiquidityFx/live
@@ -738,4 +738,16 @@ streams:
   kanal: Pro Liquidity Fx
   zeitweise: true
   kategorie: live
-  handeln: false
+  handeln: true
+- nr: 77
+  name: TradeVector BTC Whale Watch 1m
+  url: https://www.youtube.com/watch?v=KGpnlgcDT3E
+  charts: [BTCUSD]
+  timeframe: M1
+  betreiber: tradevector labs
+  bereiche:
+  - [0, 0.07, 1, 0.87]
+  art: level
+  kanal: TradeVector Labs
+  zoom: 2
+  handeln: true

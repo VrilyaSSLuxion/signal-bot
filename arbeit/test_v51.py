@@ -43,3 +43,13 @@ names[0]=['iPhone']; speed[0]=40.; x.last=None; x.measure(0); r=x.report(); asse
 names[0]=['Hausnetz']; speed[0]=3.; x.last=None; x.measure(0); assert x.report()['spitze']==9.,'das schnelle Handy zählt nicht fürs Hausnetz'
 names[0]=[]; x.last=None; x.measure(0); assert x.report()['netz']==''
 shutil.rmtree(tmp); print('V5.1 ok')
+# TradeVector: Ziele ohne Leerzeichen und als Kacheln
+from signalbot.chart_reader import interpret,join_targets,read_charts
+import cv2
+K=[('BITCOIN',1.,.1,.03),('ENTRY 47,320',1.,.7,.37),('STOP 47,229',1.,.7,.6)]; T3=[(f'TP{i}',1.,.82+.045*i,.5) for i in (1,2,3)]+[(v,1.,.82+.045*i,.525) for i,v in ((1,'47,412'),(2,'47,503'),(3,'47,595'))]
+r=lambda x:(lambda g:(g.direction,g.entry,g.sl,g.tp,g.tps))(interpret(K+x,'BTCUSD',['BITCOIN']))
+assert r(T3)==r(T3+[('TP147,412',1.,.7,.1)])==('long',47320.,47229.,47412.,[47412.,47503.,47595.]) and r([('TP147,412',1.,.7,.1)])[4]==[47412.]
+assert r([])[3] is None and r([T3[0],T3[3]])[3] is None,'eine einzelne Kachel zählt nicht'
+H=[('ENTRY 147,320',1.,.7,.37),('TP147,412',1.,.7,.1)]; assert join_targets(H)==H,'Kurs über 100.000: nichts abtrennen'
+g=read_charts(cv2.resize(cv2.imread('arbeit/testbilder/tradevector_btc.jpg'),(1311,737)),['BTCUSD'],M.load_config()['symbols'],[[0,.07,1,.87]],'level',{'BTCUSD':47290.},2.)[0]['BTCUSD']; assert (g.direction,g.entry,g.sl,g.tps)==('long',47320.,47229.,[47412.,47503.,47595.]),g
+print('TradeVector ok')

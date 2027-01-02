@@ -452,10 +452,29 @@ def check_digits(boxes) -> tuple[list, bool]:
     return out, unclear
 
 
+def join_targets(boxes) -> list:
+    """Ziele lesbar machen: „TP147,412“ ohne Leerzeichen, und Kacheln nebeneinander mit „TP1“ oben und der Zahl darunter (TradeVector)."""
+    out = list(boxes)
+    entry = next((v for t, *_ in boxes if (m := ENTRY_RE.search(t)) and (v := to_float(m[1]))), None)
+    for n, (t, *rest) in enumerate(boxes):
+        if entry and (m := re.fullmatch(r"TP([1-4])([\d.,]{4,})", t)) and (v := to_float(m[2])) and abs(v - entry) / entry < 0.1 < abs((to_float(m[1] + m[2]) or 0) - entry) / entry:
+            out[n] = (f"TP{m[1]} {m[2]}", *rest)
+    tiles = []  # (Nummer der Box, Ziel, Zahl, Höhe der Schrift, Höhe der Zahl)
+    for n, (t, conf, x, y) in enumerate(boxes):
+        if conf >= 0.6 and re.fullmatch(r"TP[1-4]", t):
+            below = min(((b - y, u) for u, c, a, b in boxes if c >= 0.6 and abs(a - x) < 0.02 and 0 < b - y < 0.05 and re.fullmatch(r"[\d.,]{4,}", u)), default=None)
+            if below:
+                tiles.append((n, t, below[1], y, y + below[0]))
+    for n, t, number, y, low in tiles:  # mindestens zwei Kacheln in einer Reihe, sonst ist die Zahl darunter vielleicht etwas anderes
+        if any(o != t and abs(y2 - y) < 0.01 and abs(low2 - low) < 0.01 for _, o, _, y2, low2 in tiles):
+            out[n] = (f"{t} {number}", *boxes[n][1:])
+    return out
+
+
 def interpret(boxes, symbol: str, aliases: list[str], art: str | None = None, sure: bool = False) -> ChartSignal | None:
     if not sure and not shows_symbol(boxes, aliases):
         return None
-    boxes, unclear_level = check_digits(boxes)
+    boxes, unclear_level = check_digits(join_targets(boxes))
     if unclear_level:
         return None  # beim nächsten Bild noch einmal
     all_boxes, boxes = boxes, [b for b in boxes if b[1] >= 0.6]
